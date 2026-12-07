@@ -424,8 +424,144 @@
 
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
+<link rel="stylesheet" href="auth.css">
 </head>
 <body>
+<!-- ===== Login screen (shown first; the tracker itself stays hidden until you sign in) ===== -->
+<div id="auth-root" data-state="boot">
+  <div class="auth-boot" role="status" aria-live="polite">
+    <span class="auth-logo big"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9"/></svg></span>
+    <div class="auth-spinner"></div>
+    <span>Loading your tracker…</span>
+  </div>
+
+  <div class="auth-setup">
+    <div>
+      <h2>Setup needed</h2>
+      <p>Open <b>config.js</b> and paste your Supabase project URL and key, then reload. This page also needs an internet connection, because the Supabase library loads from a CDN. See DEPLOY.md.</p>
+    </div>
+  </div>
+
+  <div class="auth-split">
+    <aside class="auth-brand">
+      <div class="brand-top">
+        <span class="auth-logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9"/></svg></span>
+        <span class="brand-name">Personal Tracker</span>
+      </div>
+      <div class="brand-body">
+        <h2>Track your hours.<br>Plan your pay.<br>Stay on top of it.</h2>
+        <p class="brand-lead">One private place for your overtime, your budget and your training, saved to your account and ready on any device.</p>
+        <ul class="brand-feats">
+          <li><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            <div><strong>Overtime &amp; cut-off pay</strong><span class="t">Log hours and see a clear pay breakdown for every cut-off.</span></div></li>
+          <li><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/></svg></span>
+            <div><strong>Budget planner</strong><span class="t">Split your take-home into needs, wants and savings.</span></div></li>
+          <li><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8v8M3 10v4M18 8v8M21 10v4M6 12h12"/></svg></span>
+            <div><strong>Workout log</strong><span class="t">Track your lifts and get progressive overload targets.</span></div></li>
+        </ul>
+      </div>
+      <p class="brand-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Your data is private to your account.</p>
+    </aside>
+
+    <main class="auth-panel">
+      <div class="auth-card">
+        <div class="auth-mobile-brand">
+          <span class="auth-logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9"/></svg></span>
+          <span class="brand-name">Personal Tracker</span>
+        </div>
+
+        <div class="auth-tabs" id="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab" data-mode="login" role="tab" aria-selected="true">Log in</button>
+          <button type="button" class="auth-tab" data-mode="signup" role="tab" aria-selected="false">Sign up</button>
+        </div>
+
+        <div class="auth-head"><h1 id="auth-title">Welcome back</h1><p id="auth-sub">Log in to open your trackers.</p></div>
+
+        <form id="auth-form" novalidate>
+          <div class="fld" id="f-name" hidden>
+            <label for="auth-name">Your name <em>(optional)</em></label>
+            <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+              <input id="auth-name" type="text" autocomplete="name" placeholder="How should we greet you?"></div>
+          </div>
+          <div class="fld" id="f-email">
+            <label for="auth-email">Email</label>
+            <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+              <input id="auth-email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com"></div>
+          </div>
+          <div class="fld" id="f-pass">
+            <label for="auth-pass" id="l-pass">Password</label>
+            <div class="inp has-toggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+              <input id="auth-pass" type="password" autocomplete="current-password" placeholder="Enter your password">
+              <button type="button" class="pw-toggle" id="pw-toggle" aria-label="Show password">Show</button></div>
+          </div>
+          <div class="fld" id="f-pass2" hidden>
+            <label for="auth-pass2">Confirm password</label>
+            <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+              <input id="auth-pass2" type="password" autocomplete="new-password" placeholder="Re-enter your password"></div>
+          </div>
+
+          <div class="auth-alert" id="auth-msg" role="alert" aria-live="polite" hidden></div>
+
+          <button type="submit" class="auth-btn" id="auth-submit"><span class="spin"></span><span id="auth-submit-label">Log in</span></button>
+          <div class="auth-links">
+            <button type="button" class="auth-link" id="auth-forgot">Forgot your password?</button>
+            <button type="button" class="auth-link" id="auth-back" hidden>&larr; Back to log in</button>
+          </div>
+        </form>
+      </div>
+      <p class="auth-legal">Your trackers are saved to your account and sync securely across devices.</p>
+    </main>
+  </div>
+</div>
+
+<!-- ===== Welcome page (shown right after login) ===== -->
+<div id="welcome-root">
+  <section class="wl-hero">
+    <div class="wl-top">
+      <span class="auth-logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9"/></svg></span>
+      <span class="brand-name">Personal Tracker</span>
+      <span class="wl-spacer"></span>
+      <span class="wl-email" id="wl-email"></span>
+      <button type="button" class="wl-out" id="wl-logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Log out</button>
+    </div>
+    <div class="wl-hero-body">
+      <p class="wl-date" id="wl-date"></p>
+      <h1 id="wl-greet">Welcome</h1>
+      <p class="wl-sub">Pick up where you left off, or jump into any of your trackers.</p>
+      <button type="button" class="wl-setname" id="wl-setname" hidden>Add your name</button>
+    </div>
+  </section>
+
+  <main class="wl-main">
+    <div class="wl-cards">
+      <button type="button" class="wl-card" data-view="overtime">
+        <span class="wl-badge" hidden>Last opened</span>
+        <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+        <h3>Overtime tracker</h3>
+        <p>Log your hours and see your pay breakdown for every cut-off.</p>
+        <span class="go">Open <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </button>
+      <button type="button" class="wl-card" data-view="budget">
+        <span class="wl-badge" hidden>Last opened</span>
+        <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/></svg></span>
+        <h3>Budget tracker</h3>
+        <p>Plan each cut-off's take-home across needs, wants and savings.</p>
+        <span class="go">Open <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </button>
+      <button type="button" class="wl-card" data-view="workout">
+        <span class="wl-badge" hidden>Last opened</span>
+        <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8v8M3 10v4M18 8v8M21 10v4M6 12h12"/></svg></span>
+        <h3>Workout tracker</h3>
+        <p>Log your lifts and get progressive overload targets.</p>
+        <span class="go">Open <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </button>
+    </div>
+  </main>
+  <footer class="wl-foot">Your data saves automatically to your account.</footer>
+</div>
+
+<div id="sync-status" class="fade" role="status" aria-live="polite"></div>
+
 <div class="container">
 
   <div class="topbar">
