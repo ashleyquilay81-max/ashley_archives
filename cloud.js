@@ -1,7 +1,7 @@
 /* =========================================================================
-   cloud.js - Supabase login + cloud sync
-   - Shows a login / sign-up / reset screen and keeps the app hidden until signed in.
-   - After login it pulls your rows from Postgres into localStorage (as a fast cache),
+   cloud.js - Supabase login, welcome page and cloud sync
+   - The login screen is part of index.html. This file drives it.
+   - After login it pulls your rows from Postgres into localStorage (a fast cache),
      THEN loads the app scripts, so overtime.js / budget.js / workout.js work unchanged.
    - Every write the app makes to an "ot_tracker_*" key is saved to Postgres (debounced).
    ========================================================================= */
@@ -12,27 +12,25 @@
   const LOCAL_ONLY = new Set(["ot_tracker_theme", "ot_tracker_view", "ot_tracker_cloud_uid"]); // per-device, not synced
   const PREFIX = "ot_tracker_";
   const UID_KEY = "ot_tracker_cloud_uid";
+  const VIEW_KEY = "ot_tracker_view";
   const SAVE_DELAY = 700;
 
   const $ = id => document.getElementById(id);
+  const root = $("auth-root");
+  const html = document.documentElement.classList;
   const syncKey = k => typeof k === "string" && k.startsWith(PREFIX) && !LOCAL_ONLY.has(k);
+
+  /* ---------- which screen is showing: "auth" | "welcome" | "app" ---------- */
+  function showScreen(which) {
+    html.toggle("locked", which === "auth");
+    html.toggle("welcome", which === "welcome");
+  }
+  showScreen("auth");
 
   /* ---------- config check ---------- */
   const cfgOk = window.SUPABASE_URL && window.SUPABASE_ANON_KEY &&
     !window.SUPABASE_URL.includes("YOUR-PROJECT") && !window.SUPABASE_ANON_KEY.includes("YOUR-ANON");
-  if (!window.supabase || !cfgOk) {
-    document.addEventListener("DOMContentLoaded", () => buildOverlay());
-    if (document.readyState !== "loading") buildOverlay();
-    function buildOverlay() {
-      if ($("auth-overlay")) return;
-      injectStyles();
-      const o = document.createElement("div");
-      o.id = "auth-overlay";
-      o.innerHTML = '<div class="auth-card"><h2>Setup needed</h2><p>Open <b>config.js</b> and paste your Supabase project URL and anon key, then reload (also check your internet connection, since the Supabase library loads from a CDN). See DEPLOY.md.</p></div>';
-      document.body.prepend(o);
-    }
-    return;
-  }
+  if (!window.supabase || !cfgOk) { root.dataset.state = "setup"; return; }
 
   const sb = window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -158,124 +156,7 @@
     for (const src of APP_SCRIPTS) await loadScript(src);
   }
 
-  /* ---------- UI ---------- */
-  function injectStyles() {
-    if ($("auth-style")) return;
-    const css = document.createElement("style");
-    css.id = "auth-style";
-    css.textContent = `
-      html.locked body > *:not(#auth-overlay):not(script):not(style) { display: none !important; }
-      #auth-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); color: var(--ink); overflow: auto; }
-      #auth-overlay.hidden { display: none !important; }
-      .auth-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 14px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; padding: 22px; box-shadow: 0 10px 30px rgba(0,0,0,.15); }
-      .auth-card h2 { margin: 0; font-size: 20px; }
-      .auth-card p { margin: 0; font-size: 13px; color: var(--muted); }
-      .auth-card label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-      .auth-field { display: flex; flex-direction: column; }
-      .auth-msg { min-height: 16px; font-size: 13px; color: var(--neg, #c0392b); }
-      .auth-msg.ok { color: var(--accent); }
-      .auth-row { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-      .auth-link { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
-      .auth-link:hover { text-decoration: underline; }
-      #sync-status { position: fixed; right: 12px; bottom: 12px; z-index: 60; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--surface); color: var(--muted); border: 1px solid var(--line-strong); pointer-events: none; transition: opacity .3s; }
-      #sync-status.error { color: var(--neg, #c0392b); border-color: var(--neg, #c0392b); }
-      #sync-status.fade { opacity: 0; }
-    `;
-    document.head.appendChild(css);
-  }
-
-  let mode = "login"; // login | signup | forgot | recovery
-  function buildUI() {
-    injectStyles();
-    const o = document.createElement("div");
-    o.id = "auth-overlay";
-    o.innerHTML = `
-      <form class="auth-card" id="auth-form" novalidate>
-        <div><h2 id="auth-title"></h2><p id="auth-sub"></p></div>
-        <div class="auth-field" id="f-email"><label for="auth-email">Email</label>
-          <input id="auth-email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false"></div>
-        <div class="auth-field" id="f-pass"><label for="auth-pass" id="l-pass">Password</label>
-          <input id="auth-pass" type="password"></div>
-        <div class="auth-field" id="f-pass2"><label for="auth-pass2">Confirm password</label>
-          <input id="auth-pass2" type="password" autocomplete="new-password"></div>
-        <div class="auth-msg" id="auth-msg" role="alert"></div>
-        <button type="submit" class="btn" id="auth-submit"></button>
-        <div class="auth-row">
-          <button type="button" class="auth-link" id="auth-toggle"></button>
-          <button type="button" class="auth-link" id="auth-forgot">Forgot password?</button>
-        </div>
-      </form>`;
-    document.body.prepend(o);
-
-    const sync = document.createElement("div");
-    sync.id = "sync-status"; sync.className = "fade";
-    document.body.appendChild(sync);
-
-    $("auth-form").addEventListener("submit", onSubmit);
-    $("auth-toggle").addEventListener("click", () => setMode(mode === "login" ? "signup" : "login"));
-    $("auth-forgot").addEventListener("click", () => setMode("forgot"));
-    setMode("login");
-  }
-
-  function setMode(m, msg, ok) {
-    mode = m;
-    const t = { login: ["Welcome back", "Log in to open your tracker.", "Log in"],
-                signup: ["Create your account", "Your data is saved to your account and syncs across devices.", "Sign up"],
-                forgot: ["Reset password", "We'll email you a link to set a new one.", "Send reset link"],
-                recovery: ["Set a new password", "Choose a new password for your account.", "Update password"] }[m];
-    $("auth-title").textContent = t[0];
-    $("auth-sub").textContent = t[1];
-    $("auth-submit").textContent = t[2];
-    $("f-email").classList.toggle("hidden", m === "recovery");
-    $("f-pass").classList.toggle("hidden", m === "forgot");
-    $("f-pass2").classList.toggle("hidden", !(m === "signup" || m === "recovery"));
-    $("l-pass").textContent = m === "recovery" ? "New password" : "Password";
-    $("auth-pass").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
-    $("auth-toggle").textContent = m === "login" ? "Create an account" : "Back to log in";
-    $("auth-toggle").classList.toggle("hidden", m === "recovery");
-    $("auth-forgot").classList.toggle("hidden", m !== "login");
-    showMsg(msg || "", ok);
-  }
-  function showMsg(text, ok) { const el = $("auth-msg"); el.textContent = text; el.classList.toggle("ok", !!ok); }
-
-  async function onSubmit(e) {
-    e.preventDefault();
-    const email = $("auth-email").value.trim();
-    const pass = $("auth-pass").value;
-    const btn = $("auth-submit");
-    showMsg("");
-    btn.disabled = true;
-    try {
-      if (mode === "login") {
-        if (!email || !pass) return showMsg("Enter your email and password.");
-        const { error } = await sb.auth.signInWithPassword({ email, password: pass });
-        if (error) return showMsg(error.message);
-        // onAuthStateChange takes it from here
-      } else if (mode === "signup") {
-        if (!email || !pass) return showMsg("Enter an email and a password.");
-        if (pass.length < 6) return showMsg("Use at least 6 characters.");
-        if (pass !== $("auth-pass2").value) return showMsg("Passwords don't match.");
-        const { data, error } = await sb.auth.signUp({ email, password: pass, options: { emailRedirectTo: location.origin + location.pathname } });
-        if (error) return showMsg(error.message);
-        if (!data.session) setMode("login", "Account created. Check your email to confirm it, then log in.", true);
-      } else if (mode === "forgot") {
-        if (!email) return showMsg("Enter your email.");
-        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-        if (error) return showMsg(error.message);
-        setMode("login", "If that email has an account, a reset link is on its way.", true);
-      } else if (mode === "recovery") {
-        if (pass.length < 6) return showMsg("Use at least 6 characters.");
-        if (pass !== $("auth-pass2").value) return showMsg("Passwords don't match.");
-        const { error } = await sb.auth.updateUser({ password: pass });
-        if (error) return showMsg(error.message);
-        recovering = false;
-        await enter((await sb.auth.getSession()).data.session);
-      }
-    } catch (ex) {
-      showMsg("Something went wrong. Check your connection and try again.");
-    } finally { btn.disabled = false; }
-  }
-
+  /* ---------- save badge ---------- */
   let statusTimer = null;
   function setStatus(s) {
     const el = $("sync-status"); if (!el) return;
@@ -286,29 +167,142 @@
     else { el.textContent = "Not saved - retrying"; el.classList.add("error"); }
   }
 
-  function showLogin(msg) {
-    document.documentElement.classList.add("locked");
-    $("auth-overlay").classList.remove("hidden");
-    if (msg) showMsg(msg);
+  /* ---------- login form ---------- */
+  const MODES = {
+    login:    { title: "Welcome back",          sub: "Log in to open your trackers.",                         btn: "Log in",         fields: ["email", "pass"],                tabs: true  },
+    signup:   { title: "Create your account",   sub: "Your data stays private and syncs across your devices.", btn: "Create account", fields: ["name", "email", "pass", "pass2"], tabs: true  },
+    forgot:   { title: "Reset your password",   sub: "Enter your email and we'll send you a reset link.",     btn: "Send reset link", fields: ["email"],                        tabs: false },
+    recovery: { title: "Choose a new password", sub: "Enter a new password for your account.",                btn: "Update password", fields: ["pass", "pass2"],                tabs: false },
+  };
+  let mode = "login";
+
+  function showMsg(text, ok) {
+    const el = $("auth-msg");
+    el.textContent = text || "";
+    el.hidden = !text;
+    el.classList.toggle("ok", !!ok);
+  }
+  function setMode(m, msg, ok) {
+    mode = m;
+    const cfg = MODES[m];
+    $("auth-title").textContent = cfg.title;
+    $("auth-sub").textContent = cfg.sub;
+    $("auth-submit-label").textContent = cfg.btn;
+    ["name", "email", "pass", "pass2"].forEach(f => { $("f-" + f).hidden = !cfg.fields.includes(f); });
+    $("auth-tabs").hidden = !cfg.tabs;
+    document.querySelectorAll(".auth-tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.mode === m)));
+    $("auth-forgot").hidden = m !== "login";
+    $("auth-back").hidden = m !== "forgot";
+    $("l-pass").textContent = m === "recovery" ? "New password" : "Password";
+    $("auth-pass").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
+    $("auth-pass").placeholder = m === "login" ? "Enter your password" : "At least 6 characters";
+    $("auth-pass").type = "password"; $("pw-toggle").textContent = "Show";
+    showMsg(msg || "", ok);
+  }
+  function setBusy(b) { const btn = $("auth-submit"); btn.disabled = b; btn.classList.toggle("busy", b); }
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    const email = $("auth-email").value.trim();
+    const pass = $("auth-pass").value;
+    showMsg("");
+    setBusy(true);
+    let keepBusy = false;                    // stay "busy" while the app opens after a successful login
+    try {
+      if (mode === "login") {
+        if (!email || !pass) return showMsg("Enter your email and password.");
+        const { error } = await sb.auth.signInWithPassword({ email, password: pass });
+        if (error) return showMsg(error.message);
+        keepBusy = true;                     // onAuthStateChange takes it from here
+        return;
+      } else if (mode === "signup") {
+        if (!email || !pass) return showMsg("Enter an email and a password.");
+        if (pass.length < 6) return showMsg("Use at least 6 characters for your password.");
+        if (pass !== $("auth-pass2").value) return showMsg("The two passwords don't match.");
+        const name = $("auth-name").value.trim();
+        const { data, error } = await sb.auth.signUp({
+          email, password: pass,
+          options: { emailRedirectTo: location.origin + location.pathname, data: name ? { full_name: name } : {} },
+        });
+        if (error) return showMsg(error.message);
+        if (!data.session) setMode("login", "Account created. Check your email to confirm it, then log in.", true);
+        else keepBusy = true;
+      } else if (mode === "forgot") {
+        if (!email) return showMsg("Enter your email.");
+        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+        if (error) return showMsg(error.message);
+        setMode("login", "If that email has an account, a reset link is on its way.", true);
+      } else if (mode === "recovery") {
+        if (pass.length < 6) return showMsg("Use at least 6 characters for your password.");
+        if (pass !== $("auth-pass2").value) return showMsg("The two passwords don't match.");
+        const { error } = await sb.auth.updateUser({ password: pass });
+        if (error) return showMsg(error.message);
+        recovering = false;
+        await enter((await sb.auth.getSession()).data.session);
+      }
+    } catch (ex) {
+      showMsg("Something went wrong. Check your connection and try again.");
+    } finally {
+      if (!keepBusy) setBusy(false);
+    }
   }
 
-  /* ---------- logout button (injected into the top bar) ---------- */
-  function addLogoutButton() {
+  /* ---------- welcome page ---------- */
+  function firstName(user) {
+    const n = user && user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name);
+    return n ? String(n).trim().split(/\s+/)[0] : "";
+  }
+  function renderWelcome(user) {
+    const h = new Date().getHours();
+    const hello = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+    const name = firstName(user);
+    $("wl-greet").textContent = name ? hello + ", " + name : hello;
+    $("wl-date").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    $("wl-email").textContent = user.email || "";
+    $("wl-setname").hidden = !!name;
+    let last = null;
+    try { last = localStorage.getItem(VIEW_KEY); } catch (e) {}
+    document.querySelectorAll(".wl-card").forEach(c => { c.querySelector(".wl-badge").hidden = c.dataset.view !== last; });
+  }
+  function openTracker(view) {
+    showScreen("app");
+    const btn = document.querySelector('.vs-btn[data-view="' + view + '"]');
+    if (btn) btn.click();
+    window.scrollTo(0, 0);
+  }
+  function goHome() {
+    if (currentUser) renderWelcome(currentUser);
+    showScreen("welcome");
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- header buttons (Home + Log out), added to the tracker's top bar ---------- */
+  function addHeaderButtons() {
     if ($("logout-btn")) return;
     const toggle = $("theme-toggle");
     if (!toggle) return;
-    const b = document.createElement("button");
-    b.type = "button"; b.id = "logout-btn"; b.className = "theme-toggle";
-    b.setAttribute("aria-label", "Log out");
-    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Log out</span>';
-    toggle.insertAdjacentElement("afterend", b);
-    b.addEventListener("click", logout);
+    const mk = (id, label, svg, fn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.id = id; b.className = "theme-toggle";
+      b.setAttribute("aria-label", label);
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + svg + '</svg><span>' + label + '</span>';
+      b.addEventListener("click", fn);
+      return b;
+    };
+    const home = mk("home-btn", "Home", '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>', goHome);
+    const out = mk("logout-btn", "Log out", '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>', logout);
+    toggle.insertAdjacentElement("afterend", out);
+    toggle.insertAdjacentElement("afterend", home);
   }
+
   async function logout() {
-    const b = $("logout-btn"); if (b) { b.disabled = true; }
+    document.querySelectorAll("#logout-btn, #wl-logout").forEach(b => { b.disabled = true; });
     await flush();
     if (dirty.size) {
-      if (!confirm("Some recent changes could not be saved (you may be offline). Log out anyway and lose them?")) { if (b) b.disabled = false; return; }
+      if (!confirm("Some recent changes could not be saved (you may be offline). Log out anyway and lose them?")) {
+        document.querySelectorAll("#logout-btn, #wl-logout").forEach(b => { b.disabled = false; });
+        return;
+      }
     }
     currentUser = null;
     await sb.auth.signOut();
@@ -321,9 +315,11 @@
   let entering = false, recovering = false;
   async function enter(session) {
     if (!session || entering) return;
+    if (currentUser && currentUser.id === session.user.id && appLoaded) return;   // already in (e.g. token refresh)
     entering = true;
     try {
-      showMsg("");
+      root.dataset.state = "boot";           // splash while we load your data
+      showScreen("auth");
       const user = session.user;
       if (!currentUser || currentUser.id !== user.id) {
         currentUser = null;                  // not syncing until the pull is done
@@ -331,23 +327,48 @@
         currentUser = user;
       }
       await startApp();
-      document.documentElement.classList.remove("locked");
-      $("auth-overlay").classList.add("hidden");
-      addLogoutButton();
+      addHeaderButtons();
+      renderWelcome(user);
+      showScreen("welcome");
     } catch (err) {
       console.error(err);
       currentUser = null;
-      showLogin("Couldn't load your data: " + (err.message || err) + " Did you run supabase-setup.sql?");
-    } finally { entering = false; }
+      root.dataset.state = "auth";
+      showScreen("auth");
+      setMode("login", "Couldn't load your data: " + (err.message || err) + " Did you run supabase-setup.sql?");
+    } finally { entering = false; setBusy(false); }
+  }
+
+  /* ---------- wire up the page ---------- */
+  function wire() {
+    $("auth-form").addEventListener("submit", onSubmit);
+    document.querySelectorAll(".auth-tab").forEach(t => t.addEventListener("click", () => setMode(t.dataset.mode)));
+    $("auth-forgot").addEventListener("click", () => setMode("forgot"));
+    $("auth-back").addEventListener("click", () => setMode("login"));
+    $("pw-toggle").addEventListener("click", () => {
+      const p = $("auth-pass"), show = p.type === "password";
+      p.type = show ? "text" : "password";
+      $("pw-toggle").textContent = show ? "Hide" : "Show";
+      $("pw-toggle").setAttribute("aria-label", show ? "Hide password" : "Show password");
+    });
+    $("wl-logout").addEventListener("click", logout);
+    document.querySelectorAll(".wl-card").forEach(c => c.addEventListener("click", () => openTracker(c.dataset.view)));
+    $("wl-setname").addEventListener("click", async () => {
+      const name = (prompt("What should we call you?") || "").trim();
+      if (!name || !currentUser) return;
+      const { data, error } = await sb.auth.updateUser({ data: { full_name: name } });
+      if (!error && data && data.user) { currentUser = data.user; renderWelcome(data.user); }
+    });
+    setMode("login");
   }
 
   /* ---------- boot ---------- */
   function boot() {
-    buildUI();
+    wire();
     sb.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
         recovering = true;
-        showLogin(); setMode("recovery");
+        root.dataset.state = "auth"; showScreen("auth"); setMode("recovery");
       } else if (event === "SIGNED_IN" && !recovering) {
         setTimeout(() => enter(session), 0);   // don't await Supabase calls inside this callback
       } else if (event === "SIGNED_OUT" && appLoaded) {
@@ -356,7 +377,8 @@
     });
     sb.auth.getSession().then(({ data }) => {
       if (data.session && !recovering) enter(data.session);
-    });
+      else if (!recovering) root.dataset.state = "auth";     // no session: show the login form
+    }).catch(() => { root.dataset.state = "auth"; });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
