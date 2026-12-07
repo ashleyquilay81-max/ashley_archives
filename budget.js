@@ -1,0 +1,675 @@
+/* =========================================================================
+   budget.js - Budget tracker (Needs / Wants / Savings)
+   Reads each cut-off's take-home from overtime.js (summarizePeriod), keeps
+   its own data under the ot_tracker_budget_* keys, and never writes to the
+   overtime data. Loaded after overtime.js.
+   ========================================================================= */
+const BG_EXP_KEY = "ot_tracker_budget_expenses_v1";
+const BG_SPLIT_KEY = "ot_tracker_budget_split_v1";
+const BG_INC_KEY = "ot_tracker_budget_income_v1";
+const BG_FUND_KEY = "ot_tracker_budget_funding_v1";
+const BG_TRANS_KEY = "ot_tracker_budget_transfers_v1";
+const BG_CATS = [
+  { id: "needs", label: "Needs", hint: "Rent, food, bills, transport" },
+  { id: "wants", label: "Wants", hint: "Eating out, shopping, fun" },
+  { id: "savings", label: "Savings", hint: "Emergency fund, investments" },
+];
+function bgLoad(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; }
+  catch (e) { return fallback; }
+}
+function bgSave(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); }
+  catch (e) { console.error("Could not save budget data:", e); }
+}
+let bgExpenses = bgLoad(BG_EXP_KEY, []);
+let bgSplit = Object.assign({ needs: 50, wants: 30, savings: 20 }, bgLoad(BG_SPLIT_KEY, {}));
+let bgIncome = bgLoad(BG_INC_KEY, {});   // cut-off key -> amount you actually received
+let bgNextId = bgExpenses.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+// Extra money brought in when a cut-off is short: { id, cutoff_key, date, source, amount, note }
+let bgFunding = bgLoad(BG_FUND_KEY, []);
+let bgNextFundId = bgFunding.reduce((m, f) => Math.max(m, f.id), 0) + 1;
+// Budget moved between categories in one cut-off: { id, cutoff_key, from, to, amount }
+let bgTransfers = bgLoad(BG_TRANS_KEY, []);
+let bgNextTransferId = bgTransfers.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+let bgDismissed = {};                      // "cutoffKey:category|total" -> shortage the user chose to skip (this session)
+let bgCoverCtx = null;                     // what the open dialog is covering
+const BG_SOURCES = { savings: "My savings", next: "Next cut-off's pay", loan: "Utang / loan", other: "Other" };
+const BG_NOTE_KEY = "ot_tracker_budget_notes_v1";
+const BG_NOTE_OPEN_KEY = "ot_tracker_budget_note_open_v1";
+// Reminders of expenses to remember: { id, date (YYYY-MM-DD), name, amount }.
+// Reminders are grouped per PAYDAY: a reminder belongs to the payday whose money pays for it.
+// Payday 5th covers the 5th..19th, payday 20th covers the 20th..4th of next month.
+// Inside a payday the reminders are listed by date.
+let bgNotes = (() => {
+  // Older reminders had no date: use their cut-off's first day (or, for the oldest ones, the current/next cut-off paid on the 5th/20th)
+  const cur = getCutoffPeriod(new Date());
+  const after = new Date(cur.end + "T00:00:00"); after.setDate(after.getDate() + 1);
+  const next = getCutoffPeriod(after);
+  return bgLoad(BG_NOTE_KEY, []).map(n => {
+    const legacy = n.slot === "20" ? (cur.half === "first" ? cur : next) : (cur.half === "second" ? cur : next);
+    return { id: n.id, date: n.date || (n.key ? n.key.split("_")[0] : legacy.start), name: n.name, amount: Number(n.amount) || 0 };
+  });
+})();
+let bgNextNoteId = bgNotes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+let bgKey = null;                          // selected cut-off
+let bgFilter = "all";
+
+function bgEsc(str) {
+  return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function bgPeriod() {
+  const ps = listRecentCutoffs();
+  return ps.find(p => p.key === bgKey) || ps.find(p => p.key === getCutoffPeriod(new Date()).key);
+}
+function bgDefaultDate(period) {
+  const t = toISODate(new Date());
+  return t < period.start ? period.start : t > period.end ? period.end : t;
+}
+// Everything the screen needs for one cut-off.
+function bgNumbers(period) {
+  const trackerPay = summarizePeriod(period).totals.net_pay;
+  const override = bgIncome[period.key];
+  const hasOverride = typeof override === "number";
+  const income = hasOverride ? override : trackerPay;
+  const items = bgExpenses.filter(e => e.cutoff_key === period.key);
+  const used = { needs: 0, wants: 0, savings: 0 };
+  items.forEach(e => { used[e.category] = round2((used[e.category] || 0) + e.amount); });
+  const spent = round2(used.needs + used.wants + used.savings);
+  const funds = bgFunding.filter(f => f.cutoff_key === period.key);
+  const fundTotal = round2(funds.reduce((sum, f) => sum + f.amount, 0));
+  const left = round2(income + fundTotal - spent);   // money available minus money spent
+  const transfers = bgTransfers.filter(t => t.cutoff_key === period.key);
+  const base = {}, budgets = {}, catLeft = {};
+  BG_CATS.forEach(c => {
+    base[c.id] = round2(Math.max(income, 0) * (Number(bgSplit[c.id]) || 0) / 100);
+    let b = base[c.id];
+    transfers.forEach(t => { if (t.to === c.id) b += t.amount; if (t.from === c.id) b -= t.amount; });
+    funds.forEach(f => { if (f.category === c.id) b += f.amount; });
+    budgets[c.id] = round2(b);
+    catLeft[c.id] = round2(budgets[c.id] - used[c.id]);
+  });
+  return { trackerPay, hasOverride, income, items, used, funds, fundTotal, spent, left, transfers, base, budgets, catLeft };
+}
+function bgToast(msg) {
+  const el = g("bg-toast");
+  el.textContent = msg;
+  clearTimeout(bgToast._t);
+  bgToast._t = setTimeout(() => { el.textContent = ""; }, 2200);
+}
+
+function renderBudget() {
+  const periods = listRecentCutoffs();
+  const curKey = getCutoffPeriod(new Date()).key;
+  if (!bgKey || !periods.some(p => p.key === bgKey)) {
+    bgKey = (els.cutoffFilter.value && periods.some(p => p.key === els.cutoffFilter.value)) ? els.cutoffFilter.value : curKey;
+  }
+  const todayISO = toISODate(new Date());
+  const sel = g("bg-cutoff");
+  sel.innerHTML = periods.map(p => {
+    const tag = p.key === curKey ? " \u00b7 current" : p.start > todayISO ? " \u00b7 upcoming" : "";
+    return `<option value="${p.key}">${p.label} (payday ${p.paydayLabel})${tag}</option>`;
+  }).join("");
+  sel.value = bgKey;
+
+  const period = periods.find(p => p.key === bgKey);
+  const upcoming = period.start > todayISO;
+  const { trackerPay, hasOverride, income, items, used, funds, fundTotal, spent, left, transfers, base, budgets, catLeft } = bgNumbers(period);
+
+  // --- Take-home panel
+  g("bg-sub").textContent = `Payday ${period.paydayLabel}` + (upcoming ? " \u00b7 upcoming" : "");
+  g("bg-income-label").textContent = hasOverride ? "Take-home (your amount)" : upcoming ? "Projected take-home" : "Take-home from overtime tracker";
+  g("bg-income").textContent = peso(income);
+  g("bg-income-note").textContent = hasOverride
+    ? `Overtime tracker says ${peso(trackerPay)} for this cut-off.`
+    : `Pulled live from ${period.label} in the overtime tracker.`;
+  const fn = g("bg-funds-note");
+  fn.textContent = fundTotal > 0 ? `+ ${peso(fundTotal)} extra funds (${[...new Set(funds.map(f => BG_SOURCES[f.source]))].join(", ")})` : "";
+  fn.classList.toggle("hidden", fundTotal <= 0);
+  g("bg-cover").classList.toggle("hidden", left >= 0);
+  g("bg-cover").textContent = `Short by ${peso(Math.abs(left))}. Where will it come from?`;
+  g("bg-ovr-reset").classList.toggle("hidden", !hasOverride);
+  g("bg-spent").textContent = peso(spent);
+  // Running total of every expense logged as Savings, across all cut-offs
+  g("bg-total-savings").textContent = peso(round2(bgExpenses.filter(e => e.category === "savings").reduce((sum, e) => sum + e.amount, 0)));
+  g("bg-left-label").textContent = left >= 0 ? "Left to spend" : "Over budget by";
+  const leftEl = g("bg-left");
+  leftEl.textContent = peso(Math.abs(left));
+  leftEl.classList.toggle("neg", left < 0);
+  const avail = round2(income + fundTotal);
+  const pctSpent = avail > 0 ? spent / avail * 100 : (spent > 0 ? 100 : 0);
+  g("bg-bar").style.width = Math.min(100, pctSpent) + "%";
+  g("bg-track").classList.toggle("over", left < 0);
+  g("bg-bar-label").textContent = avail > 0 ? `${pctSpent.toFixed(0)}% of available money allocated` : "No take-home for this cut-off yet.";
+
+  // --- Needs / Wants / Savings cards
+  g("bg-cats").innerHTML = BG_CATS.map(c => {
+    const pct = Number(bgSplit[c.id]) || 0;
+    const budget = budgets[c.id];
+    const adj = round2(budget - base[c.id]);
+    const u = used[c.id];
+    const isSav = c.id === "savings";
+    const diff = round2(budget - u);
+    const over = !isSav && u > budget;
+    const fill = budget > 0 ? Math.min(100, u / budget * 100) : (u > 0 ? 100 : 0);
+    const leftLabel = diff >= 0 ? (isSav ? "To go" : "Left") : (isSav ? "Over goal" : "Over by");
+    return `<div class="bg-cat" style="--c:var(--${c.id})">
+      <div class="bg-cat-head">
+        <div><div class="bg-cat-name"><span class="bg-dot"></span>${c.label}</div><div class="bg-cat-hint">${c.hint}</div></div>
+        <label class="bg-pct"><input type="number" min="0" max="100" step="1" value="${pct}" data-pct="${c.id}" aria-label="${c.label} target percent">% target</label>
+      </div>
+      <div class="bg-nums">
+        <div><p class="k">Budget</p><p class="v">${peso(budget)}</p></div>
+        <div><p class="k">${isSav ? "Saved" : "Spent"}</p><p class="v">${peso(u)}</p></div>
+        <div><p class="k">${leftLabel}</p><p class="v${over ? " neg" : ""}">${peso(Math.abs(diff))}</p></div>
+      </div>
+      <div class="bg-track${over ? " over" : ""}"><div style="width:${fill}%"></div></div>
+      ${adj !== 0 ? `<p class="bg-adj">Budget ${adj > 0 ? "+" : "\u2212"}${peso(Math.abs(adj))} adjusted</p>` : ""}
+      ${over ? `<button type="button" class="link-btn bg-cover" data-cover="${c.id}">Over by ${peso(Math.abs(diff))}. Where will it come from?</button>` : ""}
+    </div>`;
+  }).join("");
+  const total = BG_CATS.reduce((sum, c) => sum + (Number(bgSplit[c.id]) || 0), 0);
+  const note = g("bg-split-note");
+  if (total === 100) { note.textContent = "Targets add up to 100%."; note.classList.remove("warn"); }
+  else {
+    const gap = round2(Math.abs(100 - total) * Math.max(income, 0) / 100);
+    note.textContent = total < 100 ? `Targets add up to ${total}%, so ${peso(gap)} is unassigned.` : `Targets add up to ${total}%, which is ${peso(gap)} more than your take-home.`;
+    note.classList.add("warn");
+  }
+
+  // --- Form header
+
+  // --- Expense list
+  document.querySelectorAll("#bg-chips .chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.filter === bgFilter)));
+  const shown = items.filter(e => bgFilter === "all" || e.category === bgFilter)
+    .sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id);
+  const shownTotal = round2(shown.reduce((sum, e) => sum + e.amount, 0));
+  g("bg-list-sub").textContent = `${shown.length} item${shown.length === 1 ? "" : "s"} \u00b7 ${peso(shownTotal)}`;
+  g("bg-list").innerHTML = shown.length ? shown.map(e => {
+    const cat = BG_CATS.find(c => c.id === e.category) || BG_CATS[0];
+    return `<div class="bg-row">
+      <div class="bg-row-main">
+        <div class="bg-row-name">${bgEsc(e.name)}</div>
+        <div class="bg-row-meta"><span class="bg-dot" style="--c:var(--${cat.id})"></span>${cat.label} \u00b7 ${e.date}</div>
+      </div>
+      <div class="bg-row-right">
+        <div class="bg-row-amt">${peso(e.amount)}</div>
+        <button type="button" class="link-btn edit" data-bg-edit="${e.id}">Edit</button><button type="button" class="link-btn delete" data-bg-del="${e.id}">Delete</button>
+      </div>
+    </div>`;
+  }).join("") : `<p class="bg-empty">${items.length ? "Nothing in this category yet." : "No expenses for this cut-off yet."}</p>`;
+
+  const catLabel = id => (BG_CATS.find(c => c.id === id) || {}).label || "";
+  const fundRows = funds.map(f => `<div class="bg-row">
+      <div class="bg-row-main">
+        <div class="bg-row-name">${BG_SOURCES[f.source] || "Other"}${f.category ? " \u2192 " + catLabel(f.category) : ""}${f.note ? " \u00b7 " + bgEsc(f.note) : ""}</div>
+        <div class="bg-row-meta">${f.date}${f.source === "next" ? " \u00b7 repayment added to the next cut-off" : ""}</div>
+      </div>
+      <div class="bg-row-right">
+        <div class="bg-row-amt plus">+${peso(f.amount)}</div>
+        <button type="button" class="link-btn delete" data-bg-fund-del="${f.id}">Delete</button>
+      </div>
+    </div>`);
+  const moveRows = transfers.map(t => `<div class="bg-row">
+      <div class="bg-row-main">
+        <div class="bg-row-name">Moved from ${catLabel(t.from)} to ${catLabel(t.to)}</div>
+        <div class="bg-row-meta">Budget moved within this cut-off</div>
+      </div>
+      <div class="bg-row-right">
+        <div class="bg-row-amt">${peso(t.amount)}</div>
+        <button type="button" class="link-btn delete" data-bg-tr-del="${t.id}">Delete</button>
+      </div>
+    </div>`);
+  g("bg-funds").innerHTML = (fundRows.length || moveRows.length) ? `<p class="bg-funds-title">Adjustments</p>` + fundRows.join("") + moveRows.join("") : "";
+
+  const prev = bgExpenses.filter(e => e.cutoff_key === previousPeriod(period).key).length;
+  g("bg-copy").classList.toggle("hidden", prev === 0);
+  renderBgNote();
+}
+
+/* ---- Reminders: expenses to remember, each on its own date ---- */
+function bgPrevSamePayday(period) { return previousPeriod(previousPeriod(period)); }   // same 5th/20th, one month earlier
+// The payday (YYYY-MM-DD) of a cut-off: 1st-15th is paid on the 20th, 16th-end is paid on the 5th of next month.
+function bgPaydayISO(period) {
+  const [y, m] = period.start.split("-").map(Number);
+  const first = period.half ? period.half === "first" : Number(period.start.slice(8)) < 16;
+  if (first) return `${y}-${String(m).padStart(2, "0")}-20`;
+  const d = new Date(y, m, 1);                              // month index m = the next month
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-05`;
+}
+// The days that payday has to cover: from the payday up to the day before the next payday.
+function bgReminderWindow(period) {
+  const payday = bgPaydayISO(period);
+  const [y, m, d] = payday.split("-").map(Number);
+  const end = d === 20 ? new Date(y, m, 5) : new Date(y, m - 1, 20);   // next payday
+  end.setDate(end.getDate() - 1);
+  return { start: payday, end: toISODate(end) };
+}
+function bgWindowLabel(w) {
+  const f = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `${f(w.start)} \u2013 ${f(w.end)}`;
+}
+function bgNotesIn(period) {
+  const w = bgReminderWindow(period);
+  return bgNotes.filter(n => n.date >= w.start && n.date <= w.end)
+    .sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.id - y.id));
+}
+function bgDateLabel(iso) {
+  const nice = new Date(iso + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  return iso === toISODate(new Date()) ? `Today \u00b7 ${nice}` : nice;
+}
+// Extra paydays picked in the add form (cut-off keys); the reminder is added to each of them as well.
+let bgNoteExtra = new Set();
+const bgDayMs = iso => Date.UTC(...iso.split("-").map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))));
+// Same position in another payday: same number of days after payday, kept inside that payday's window.
+function bgShiftDate(iso, fromWin, toWin) {
+  const off = Math.round((bgDayMs(iso) - bgDayMs(fromWin.start)) / 86400000);
+  const d = new Date(bgDayMs(toWin.start) + off * 86400000);
+  const out = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  return out > toWin.end ? toWin.end : out;
+}
+function renderBgNoteExtra(period) {
+  const all = listRecentCutoffs().filter(p => p.key !== period.key);
+  bgNoteExtra = new Set([...bgNoteExtra].filter(k => all.some(p => p.key === k)));
+  // Upcoming paydays first (soonest first), then earlier ones (most recent first), so next months are on top.
+  const upcoming = all.filter(p => p.start > period.start).sort((x, y) => (x.start < y.start ? -1 : 1));
+  const earlier = all.filter(p => p.start < period.start).sort((x, y) => (x.start < y.start ? 1 : -1));
+  const win = bgReminderWindow(period), d = g("bg-note-date").value;
+  const row = p => {
+    const w = bgReminderWindow(p);
+    const lands = d ? bgShiftDate(d, win, w) : w.start;
+    const nice = new Date(lands + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    return `<label><input type="checkbox" data-sn-extra="${p.key}"${bgNoteExtra.has(p.key) ? " checked" : ""}> Payday ${p.paydayLabel} <span class="hint">\u2192 reminder on ${nice}</span></label>`;
+  };
+  g("bg-note-more-list").innerHTML = all.length
+    ? `<button type="button" class="sn-all" id="bg-note-more-all">${upcoming.length && upcoming.every(p => bgNoteExtra.has(p.key)) ? "Clear upcoming" : "Select all upcoming"}</button>` +
+      upcoming.map(row).join("") +
+      (earlier.length ? `<p class="sn-date">Earlier paydays</p>` + earlier.map(row).join("") : "")
+    : `<p class="sn-empty">No other paydays available.</p>`;
+  g("bg-note-more-sum").textContent = bgNoteExtra.size ? `Also adding to ${bgNoteExtra.size} other payday${bgNoteExtra.size === 1 ? "" : "s"}` : "Also add to other paydays";
+}
+function renderBgNote() {
+  const period = bgPeriod();
+  const mine = bgNotesIn(period);
+  const total = round2(mine.reduce((sum, n) => sum + n.amount, 0));
+  g("bg-note-count").textContent = mine.length ? `${peso(total)} \u00b7 ${mine.length} item${mine.length === 1 ? "" : "s"}` : "none yet";
+  const win = bgReminderWindow(period);
+  g("bg-note-for").textContent = `Payday ${period.paydayLabel} \u00b7 covers ${bgWindowLabel(win)}`;
+  // the date picker only offers days this payday covers
+  const dateEl = g("bg-note-date");
+  dateEl.min = win.start; dateEl.max = win.end;
+  if (!dateEl.value || dateEl.value < win.start || dateEl.value > win.end) {
+    const today = toISODate(new Date());
+    dateEl.value = today >= win.start && today <= win.end ? today : win.start;
+  }
+  let html = "", lastDate = null;
+  for (const n of mine) {
+    if (n.date !== lastDate) { html += `<p class="sn-date">${bgDateLabel(n.date)}</p>`; lastDate = n.date; }
+    html += `
+    <div class="sn-item">
+      <span class="sn-name" title="${bgEsc(n.name)}">${bgEsc(n.name)}</span>
+      <span class="sn-amt">${peso(n.amount)}</span>
+      <button type="button" class="sn-link" data-sn-del="${n.id}" aria-label="Remove ${bgEsc(n.name)}">&times;</button>
+    </div>`;
+  }
+  g("bg-note-list").innerHTML = html || `<p class="sn-empty">Nothing to remind you of for this payday yet.</p>`;
+  g("bg-note-total").textContent = mine.length ? `Total: ${peso(total)}` : "";
+  renderBgNoteExtra(period);
+  const src = bgPrevSamePayday(period);
+  g("bg-note-copy").classList.toggle("hidden", !(mine.length === 0 && bgNotesIn(src).length));
+  g("bg-note-copy").textContent = `Copy from ${src.paydayLabel}`;
+}
+function bgNoteSave() { bgSave(BG_NOTE_KEY, bgNotes); renderBgNote(); }
+function bgSetNoteOpen(open) {
+  g("bg-note").classList.toggle("collapsed", !open);
+  g("bg-note-tab").setAttribute("aria-expanded", String(open));
+  try { localStorage.setItem(BG_NOTE_OPEN_KEY, open ? "1" : "0"); } catch (e) {}
+}
+g("bg-note-tab").addEventListener("click", () => bgSetNoteOpen(g("bg-note").classList.contains("collapsed")));
+g("bg-note-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const period = bgPeriod();
+  const name = g("bg-note-name").value.trim();
+  const amt = parseFloat(g("bg-note-amt").value);
+  const date = g("bg-note-date").value;
+  if (!name) { g("bg-note-name").focus(); return; }
+  if (!(amt > 0)) { g("bg-note-amt").focus(); return; }
+  const win = bgReminderWindow(period);
+  if (!date || date < win.start || date > win.end) { bgToast(`Pick a date from ${bgWindowLabel(win)}.`); g("bg-note-date").focus(); return; }
+  bgNotes.push({ id: bgNextNoteId++, date, name, amount: round2(amt) });
+  const extra = listRecentCutoffs().filter(p => bgNoteExtra.has(p.key));
+  extra.forEach(p => bgNotes.push({ id: bgNextNoteId++, date: bgShiftDate(date, win, bgReminderWindow(p)), name, amount: round2(amt) }));
+  if (extra.length) bgToast(`Added to payday ${period.paydayLabel} + ${extra.map(p => p.paydayLabel.replace(/, \d{4}$/, "")).join(", ")}.`);
+  bgNoteExtra = new Set();
+  g("bg-note-name").value = "";
+  g("bg-note-amt").value = "";
+  bgNoteSave();
+  g("bg-note-name").focus();
+});
+g("bg-note-date").addEventListener("input", () => renderBgNoteExtra(bgPeriod()));
+g("bg-note-more-list").addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-sn-extra]");
+  if (!cb) return;
+  if (cb.checked) bgNoteExtra.add(cb.dataset.snExtra); else bgNoteExtra.delete(cb.dataset.snExtra);
+  renderBgNoteExtra(bgPeriod());
+});
+g("bg-note-more-list").addEventListener("click", (e) => {
+  if (!e.target.closest("#bg-note-more-all")) return;
+  const period = bgPeriod();
+  const up = listRecentCutoffs().filter(p => p.start > period.start);
+  const allOn = up.every(p => bgNoteExtra.has(p.key));
+  up.forEach(p => { if (allOn) bgNoteExtra.delete(p.key); else bgNoteExtra.add(p.key); });
+  renderBgNoteExtra(period);
+});
+g("bg-note-list").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-sn-del]");
+  if (!del) return;
+  bgNotes = bgNotes.filter(x => x.id !== Number(del.dataset.snDel));
+  bgNoteSave();
+});
+// Recurring bills: bring over the same payday's list from last month, keeping each day of the month
+g("bg-note-copy").addEventListener("click", () => {
+  const period = bgPeriod(), src = bgPrevSamePayday(period);
+  const win = bgReminderWindow(period);
+  bgNotesIn(src).forEach(n => {
+    const [y, m, d] = n.date.split("-").map(Number);
+    const t = new Date(y, m, 1);                            // same day, one month later
+    const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();   // e.g. the 31st in a 30-day month
+    let date = toISODate(new Date(t.getFullYear(), t.getMonth(), Math.min(d, last)));
+    if (date < win.start) date = win.start;
+    if (date > win.end) date = win.end;
+    bgNotes.push({ id: bgNextNoteId++, date, name: n.name, amount: n.amount });
+  });
+  bgNoteSave();
+});
+bgSetNoteOpen((() => { try { return localStorage.getItem(BG_NOTE_OPEN_KEY) !== "0"; } catch (e) { return true; } })());
+
+function resetBgForm() {
+  g("bg-id").value = "";
+  g("bg-name").value = "";
+  g("bg-amount").value = "";
+  g("bg-date").value = bgDefaultDate(bgPeriod());
+  g("bg-form-title").textContent = "Add expense";
+  g("bg-submit").textContent = "Add expense";
+  g("bg-cancel").classList.add("hidden");
+}
+
+
+g("bg-cutoff").addEventListener("change", () => { bgKey = g("bg-cutoff").value; renderBudget(); resetBgForm(); });
+// Ask the app shell to open the Overtime module on this cut-off's breakdown
+g("bg-open-breakdown").addEventListener("click", () => {
+  document.dispatchEvent(new CustomEvent("budget:open-breakdown", { detail: { key: bgKey } }));
+});
+
+// Use a different take-home amount (e.g. what the payslip actually said)
+g("bg-edit-income").addEventListener("click", () => {
+  const row = g("bg-ovr");
+  row.classList.toggle("hidden");
+  if (!row.classList.contains("hidden")) {
+    const o = bgIncome[bgPeriod().key];
+    g("bg-ovr-input").value = typeof o === "number" ? o : summarizePeriod(bgPeriod()).totals.net_pay;
+    g("bg-ovr-input").focus();
+  }
+});
+function bgSaveOverride() {
+  const v = parseFloat(g("bg-ovr-input").value);
+  if (!(v >= 0)) return;
+  bgIncome[bgPeriod().key] = round2(v);
+  bgSave(BG_INC_KEY, bgIncome);
+  g("bg-ovr").classList.add("hidden");
+  renderBudget();
+  bgCheckShortage();
+}
+g("bg-ovr-save").addEventListener("click", bgSaveOverride);
+g("bg-ovr-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); bgSaveOverride(); } });
+g("bg-ovr-reset").addEventListener("click", () => {
+  delete bgIncome[bgPeriod().key];
+  bgSave(BG_INC_KEY, bgIncome);
+  g("bg-ovr").classList.add("hidden");
+  renderBudget();
+});
+
+// Target percentages
+g("bg-cats").addEventListener("change", (e) => {
+  const input = e.target.closest("[data-pct]");
+  if (!input) return;
+  const v = Math.min(100, Math.max(0, Math.round(parseFloat(input.value) || 0)));
+  bgSplit[input.dataset.pct] = v;
+  bgSave(BG_SPLIT_KEY, bgSplit);
+  renderBudget();
+});
+g("bg-split-reset").addEventListener("click", () => {
+  bgSplit = { needs: 50, wants: 30, savings: 20 };
+  bgSave(BG_SPLIT_KEY, bgSplit);
+  renderBudget();
+});
+
+// Add / edit expense
+g("bg-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const period = bgPeriod();
+  const amount = parseFloat(g("bg-amount").value);
+  if (!(amount > 0)) { bgToast("Enter an amount above zero."); return; }
+  const cat = document.querySelector('input[name="bg-cat"]:checked').value;
+  const name = g("bg-name").value.trim() || BG_CATS.find(c => c.id === cat).label;
+  const date = g("bg-date").value || bgDefaultDate(period);
+  const id = g("bg-id").value ? Number(g("bg-id").value) : null;
+  if (id) {
+    const ex = bgExpenses.find(x => x.id === id);
+    if (ex) Object.assign(ex, { category: cat, name, amount: round2(amount), date });
+  } else {
+    bgExpenses.push({ id: bgNextId++, cutoff_key: period.key, date, category: cat, name, amount: round2(amount) });
+  }
+  bgSave(BG_EXP_KEY, bgExpenses);
+  resetBgForm();
+  bgToast(id ? "Expense updated." : "Expense added.");
+  renderBudget();
+  g("bg-name").focus();
+  bgCheckShortage();
+});
+g("bg-cancel").addEventListener("click", resetBgForm);
+
+g("bg-chips").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-filter]");
+  if (!b) return;
+  bgFilter = b.dataset.filter;
+  renderBudget();
+});
+
+g("bg-list").addEventListener("click", (e) => {
+  const ed = e.target.closest("[data-bg-edit]");
+  const del = e.target.closest("[data-bg-del]");
+  if (ed) {
+    const x = bgExpenses.find(v => v.id === Number(ed.dataset.bgEdit));
+    if (!x) return;
+    g("bg-id").value = x.id;
+    g("bg-name").value = x.name;
+    g("bg-amount").value = x.amount;
+    g("bg-date").value = x.date;
+    document.querySelector(`input[name="bg-cat"][value="${x.category}"]`).checked = true;
+    g("bg-form-title").textContent = "Edit expense";
+    g("bg-submit").textContent = "Update expense";
+    g("bg-cancel").classList.remove("hidden");
+    g("bg-amount").focus();
+  } else if (del) {
+    if (!confirm("Delete this expense?")) return;
+    bgExpenses = bgExpenses.filter(v => v.id !== Number(del.dataset.bgDel));
+    bgSave(BG_EXP_KEY, bgExpenses);
+    if (g("bg-id").value === del.dataset.bgDel) resetBgForm();
+    renderBudget();
+  }
+});
+
+// Copy recurring bills (rent, loans, subscriptions...) from the previous cut-off
+g("bg-copy").addEventListener("click", () => {
+  const period = bgPeriod();
+  const src = bgExpenses.filter(x => x.cutoff_key === previousPeriod(period).key);
+  if (!src.length) return;
+  const have = bgExpenses.some(x => x.cutoff_key === period.key);
+  if (have && !confirm(`Add ${src.length} item${src.length === 1 ? "" : "s"} from the previous cut-off to this one?`)) return;
+  const date = bgDefaultDate(period);
+  src.forEach(x => bgExpenses.push({ id: bgNextId++, cutoff_key: period.key, date, category: x.category, name: x.name, amount: x.amount }));
+  bgSave(BG_EXP_KEY, bgExpenses);
+  bgToast(`Copied ${src.length} item${src.length === 1 ? "" : "s"}.`);
+  renderBudget();
+  bgCheckShortage();
+});
+
+/* When the money runs short: ask where it will come from.
+   Two cases: a category (Needs / Wants) is over its budget, or the whole
+   cut-off is short. A category can borrow budget from another category that
+   still has some left, or bring in outside money (savings, next pay, utang). */
+function bgShortageOpen() { return !g("bg-modal").classList.contains("hidden"); }
+
+function bgNeeds(period) {
+  const n = bgNumbers(period);
+  const totalShort = Math.max(0, round2(-n.left));
+  const overs = {};
+  BG_CATS.forEach(c => { if (c.id !== "savings" && n.catLeft[c.id] < 0) overs[c.id] = round2(-n.catLeft[c.id]); });
+  return { n, totalShort, overs };
+}
+const bgDKey = (period, catId) => `${period.key}:${catId || "total"}`;
+
+function bgSyncCoverAmount() {
+  const checked = document.querySelector('input[name="bg-src"]:checked');
+  if (!checked || !bgCoverCtx) return;
+  let amount = bgCoverCtx.need;
+  if (checked.value.startsWith("move:")) {
+    const unused = bgNumbers(bgPeriod()).catLeft[checked.value.slice(5)];
+    amount = Math.min(bgCoverCtx.over, unused);
+  }
+  g("bg-src-amount").value = round2(amount);
+  g("bg-src-err").textContent = "";
+}
+
+function bgOpenCover(catId) {
+  const period = bgPeriod();
+  const { n, totalShort, overs } = bgNeeds(period);
+  const over = catId ? (overs[catId] || 0) : 0;
+  const need = Math.max(over, totalShort);
+  if (need <= 0) return;
+  const label = catId ? BG_CATS.find(c => c.id === catId).label : "";
+  bgCoverCtx = { catId, need, over, totalShort, periodKey: period.key };
+
+  g("bg-modal-title").textContent = catId ? `${label} is over by ${peso(over)}` : `Short by ${peso(totalShort)}`;
+  g("bg-modal-sub").textContent = catId
+    ? (totalShort > 0
+        ? `You are also short ${peso(totalShort)} for the whole cut-off. Where will the money to pay for it come from?`
+        : "Where will the money to pay for it come from?")
+    : `Your expenses for ${period.label} are more than the money you have. Where will you get the money to pay for it?`;
+
+  const nextP = nextPeriod(period);
+  const nextOk = listRecentCutoffs().some(p => p.key === nextP.key);
+  const opts = [];
+  if (catId && totalShort === 0) { // other categories that still have budget left
+    BG_CATS.filter(c => c.id !== catId && n.catLeft[c.id] > 0).forEach(c =>
+      opts.push({ value: `move:${c.id}`, text: `${c.label} budget`, hint: `(${peso(n.catLeft[c.id])} unused)` }));
+  }
+  opts.push({ value: "savings", text: "My savings (ipon)" });
+  opts.push({ value: "next", text: "Next cut-off's pay", hint: nextOk ? `(adds a repayment in ${nextP.label})` : "(not available this far ahead)", disabled: !nextOk });
+  opts.push({ value: "loan", text: "Utang / loan" });
+  opts.push({ value: "other", text: "Other" });
+  g("bg-src-options").innerHTML = opts.map((o, i) =>
+    `<label><input type="radio" name="bg-src" value="${o.value}"${i === 0 ? " checked" : ""}${o.disabled ? " disabled" : ""}> ${o.text}${o.hint ? ` <span class="hint">${o.hint}</span>` : ""}</label>`).join("");
+  g("bg-src-note").value = "";
+  bgSyncCoverAmount();
+  g("bg-modal").classList.remove("hidden");
+  g("bg-src-amount").focus();
+  g("bg-src-amount").select();
+}
+
+function bgCloseShortage(skipped) {
+  if (skipped && bgCoverCtx) { // don't nag again unless it gets bigger
+    const p = bgPeriod();
+    bgDismissed[bgDKey(p, bgCoverCtx.catId)] = bgCoverCtx.need;
+  }
+  g("bg-modal").classList.add("hidden");
+}
+
+// Ask only when something is short, and never again for an amount the user skipped.
+function bgCheckShortage() {
+  const period = bgPeriod();
+  const { totalShort, overs } = bgNeeds(period);
+  const active = { total: totalShort };
+  Object.keys(overs).forEach(k => { active[k] = Math.max(overs[k], totalShort); });
+  Object.keys(bgDismissed).forEach(k => {
+    if (k.startsWith(period.key + ":") && !active[k.slice(period.key.length + 1)]) delete bgDismissed[k];
+  });
+  const cats = Object.keys(overs).sort((a, b) => overs[b] - overs[a]);
+  for (const c of cats) {
+    if (active[c] > (bgDismissed[bgDKey(period, c)] || 0)) { bgOpenCover(c); return; }
+  }
+  if (!cats.length && totalShort > (bgDismissed[bgDKey(period, null)] || 0)) bgOpenCover(null);
+}
+
+function bgSaveFunding() {
+  const ctx = bgCoverCtx;
+  const period = bgPeriod();
+  if (!ctx) return;
+  const amount = round2(parseFloat(g("bg-src-amount").value));
+  if (!(amount > 0)) { g("bg-src-err").textContent = "Enter an amount above zero."; g("bg-src-amount").focus(); return; }
+  const source = document.querySelector('input[name="bg-src"]:checked').value;
+  const labelOf = id => BG_CATS.find(c => c.id === id).label;
+  let toast;
+  if (source.startsWith("move:")) { // borrow budget from another category
+    const from = source.slice(5);
+    const unused = bgNumbers(period).catLeft[from];
+    if (amount > unused) { g("bg-src-err").textContent = `${labelOf(from)} only has ${peso(unused)} unused.`; return; }
+    bgTransfers.push({ id: bgNextTransferId++, cutoff_key: period.key, from, to: ctx.catId, amount });
+    bgSave(BG_TRANS_KEY, bgTransfers);
+    toast = `Moved ${peso(amount)} from ${labelOf(from)} to ${labelOf(ctx.catId)}.`;
+  } else { // outside money: counts as extra funds, and goes to the category that was over
+    const id = bgNextFundId++;
+    bgFunding.push({ id, cutoff_key: period.key, date: bgDefaultDate(period), source, amount, note: g("bg-src-note").value.trim(), category: ctx.catId || null });
+    if (source === "next") { // borrowing from the next paycheck: it shows up there as a Need to pay back
+      const nextP = nextPeriod(period);
+      bgExpenses.push({ id: bgNextId++, cutoff_key: nextP.key, date: nextP.start, category: "needs", name: `Advance from ${period.label}`, amount, fund_id: id });
+      bgSave(BG_EXP_KEY, bgExpenses);
+    }
+    bgSave(BG_FUND_KEY, bgFunding);
+    toast = `Added ${peso(amount)} from ${BG_SOURCES[source].toLowerCase()}.`;
+  }
+  // If it's only partly covered, don't ask again for the same amount.
+  const after = bgNeeds(period);
+  const remaining = ctx.catId ? Math.max(after.overs[ctx.catId] || 0, after.totalShort) : after.totalShort;
+  if (remaining > 0) bgDismissed[bgDKey(period, ctx.catId)] = remaining; else delete bgDismissed[bgDKey(period, ctx.catId)];
+  bgCloseShortage(false);
+  bgToast(toast);
+  renderBudget();
+  bgCheckShortage(); // another category may still be over
+}
+
+g("bg-cover").addEventListener("click", () => bgOpenCover(null));
+g("bg-cats").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cover]");
+  if (b) bgOpenCover(b.dataset.cover);
+});
+g("bg-src-options").addEventListener("change", bgSyncCoverAmount);
+g("bg-src-save").addEventListener("click", bgSaveFunding);
+g("bg-src-skip").addEventListener("click", () => bgCloseShortage(true));
+g("bg-modal").addEventListener("pointerdown", (e) => { if (e.target === g("bg-modal")) bgCloseShortage(true); });
+g("bg-src-amount").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); bgSaveFunding(); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && bgShortageOpen()) bgCloseShortage(true); });
+
+g("bg-funds").addEventListener("click", (e) => {
+  const fd = e.target.closest("[data-bg-fund-del]");
+  const td = e.target.closest("[data-bg-tr-del]");
+  if (fd) {
+    const id = Number(fd.dataset.bgFundDel);
+    const f = bgFunding.find(x => x.id === id);
+    if (!f || !confirm(`Remove these extra funds${f.source === "next" ? " and the repayment in the next cut-off" : ""}?`)) return;
+    bgFunding = bgFunding.filter(x => x.id !== id);
+    bgExpenses = bgExpenses.filter(x => x.fund_id !== id);
+    bgSave(BG_FUND_KEY, bgFunding);
+    bgSave(BG_EXP_KEY, bgExpenses);
+    renderBudget();
+  } else if (td) {
+    if (!confirm("Undo this budget move?")) return;
+    bgTransfers = bgTransfers.filter(x => x.id !== Number(td.dataset.bgTrDel));
+    bgSave(BG_TRANS_KEY, bgTransfers);
+    renderBudget();
+  }
+});
+
+/* Init */
+resetBgForm();

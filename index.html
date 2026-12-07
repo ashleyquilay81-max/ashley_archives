@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Overtime & Cut-off Tracker</title>
+<script>
+  document.documentElement.classList.add("locked");
+  try { var t = localStorage.getItem("ot_tracker_theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
+<style>
+  :root {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --ink: #15181e;
+    --muted: #5d6675;
+    --faint: #8b93a1;
+    --line: #e7e9ee;
+    --line-strong: #cfd4dc;
+    --accent: #0f5c4d;
+    --accent-soft: #e9f3f0;
+    --neg: #a93a32;
+    --on-ink: #ffffff;
+    --ink-hover: #2c323d;
+    --radius: 8px;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1115; --surface: #171a20; --ink: #eceef2; --muted: #a3abb8; --faint: #7a8392;
+    --line: #242932; --line-strong: #353c48; --accent: #5cc4a8; --accent-soft: rgba(92,196,168,0.12);
+    --neg: #e8877f; --on-ink: #0f1115; --ink-hover: #ffffff; color-scheme: dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1115; --surface: #171a20; --ink: #eceef2; --muted: #a3abb8; --faint: #7a8392;
+      --line: #242932; --line-strong: #353c48; --accent: #5cc4a8; --accent-soft: rgba(92,196,168,0.12);
+      --neg: #e8877f; --on-ink: #0f1115; --ink-hover: #ffffff; color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, p { margin: 0; }
+  .hidden { display: none !important; }
+
+  /* Layout: 2x2 grid that fits one screen on desktop; stacks on small screens */
+  .container { max-width: 1280px; margin: 0 auto; padding: 20px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px 24px; flex-wrap: wrap; margin-bottom: 12px; }
+  .topbar h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+  .topbar .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .rate-badges { display: flex; gap: 18px; font-size: 13px; color: var(--muted); align-items: center; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 18px; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  }
+  @media (min-width: 960px) and (min-height: 680px) {
+    html, body { height: 100%; overflow: hidden; }
+    .container { height: 100vh; display: flex; flex-direction: column; padding: 12px 24px 16px; }
+    .grid { flex: 1; min-height: 0; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr); }
+    .panel { overflow: auto; }
+  }
+  .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+  .panel-sub.ok { color: var(--accent); font-weight: 500; }
+  .panel h2 { font-size: 15px; font-weight: 600; letter-spacing: -0.005em; }
+  .panel-sub { font-size: 12px; color: var(--muted); text-align: right; }
+
+  .theme-toggle {
+    display: inline-flex; align-items: center; gap: 6px; background: transparent; color: var(--ink);
+    border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 10px; font-size: 13px; transition: background .15s;
+  }
+  .theme-toggle:hover { background: var(--line); }
+  .theme-toggle svg { width: 15px; height: 15px; }
+  .theme-toggle .icon-sun { display: none; }
+  :root[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
+  :root[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .theme-toggle .icon-sun { display: block; }
+    :root:not([data-theme="light"]) .theme-toggle .icon-moon { display: none; }
+  }
+
+  /* Controls */
+  .field label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 5px; }
+  .field label .hint { color: var(--faint); font-weight: 400; }
+  .field input[type="date"], .field input[type="time"], .field input[type="number"], .field input[type="text"], select {
+    width: 100%; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius);
+    padding: 8px 10px; font: inherit; font-size: 14px; color: var(--ink);
+  }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button { font-family: inherit; cursor: pointer; border: none; }
+  .btn { background: var(--ink); color: var(--on-ink); font-size: 14px; font-weight: 500; padding: 8px 16px; border-radius: var(--radius); transition: background .15s; }
+  .btn:hover { background: var(--ink-hover); }
+  .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); }
+  .btn.ghost:hover { background: var(--line); }
+  .link-btn { background: none; font-size: 13px; font-weight: 500; padding: 0; color: var(--muted); }
+  .link-btn:hover { color: var(--ink); }
+  .link-btn.edit { margin-right: 12px; }
+  .link-btn.delete:hover { color: var(--neg); }
+  .toast { font-size: 12px; color: var(--accent); margin-top: 6px; }
+  .toast:empty { display: none; }
+  .money-input { position: relative; }
+  .money-input span { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 14px; }
+  .money-input input { padding-left: 26px !important; }
+
+  /* Panel 1: current cut-off */
+  .kpi { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+  .kpi:first-of-type { padding-top: 0; }
+  .kpi .label { font-size: 13px; color: var(--muted); }
+  .kpi .sub { font-size: 12px; color: var(--faint); }
+  .kpi .value { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+  .progress { margin-top: auto; padding-top: 16px; }
+  .progress-top { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .progress-top .title { color: var(--ink); font-weight: 500; }
+  .progress-track { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s ease; }
+  .progress-label { font-size: 12px; color: var(--faint); margin-top: 8px; }
+
+  /* Panel 2: OT goal */
+  .goal-controls { display: grid; grid-template-columns: 1fr; gap: 10px; align-items: end; }
+  @media (min-width: 560px) { .goal-controls { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto; } }
+  .goal-empty { font-size: 13px; color: var(--muted); margin: auto; padding: 24px 0; text-align: center; }
+  .goal-body { display: grid; grid-template-columns: 1fr; gap: 14px 24px; margin-top: 14px; }
+  @media (min-width: 640px) { .goal-body { grid-template-columns: 1fr 1fr; } }
+  .estimate { padding: 12px 14px; background: var(--accent-soft); border-radius: var(--radius); }
+  .estimate .label { font-size: 13px; color: var(--accent); font-weight: 500; }
+  .estimate .value { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; margin-top: 2px; }
+  .estimate .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .pace-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+  .pace-grid .k { font-size: 12px; color: var(--muted); }
+  .pace-grid .v { font-size: 15px; font-weight: 600; }
+  .pace-grid .s { font-size: 11px; color: var(--faint); line-height: 1.3; }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .progress-head strong { font-size: 15px; font-weight: 600; color: var(--ink); }
+  .goal-left .progress-track { margin-top: 6px; }
+  .goal-status { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .goal-status:empty { display: none; }
+  .goal-status.done { color: var(--accent); font-weight: 500; }
+
+  /* Ledger rows (goal + breakdown) */
+  .payslip-row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+  .payslip-row span:first-child { color: var(--muted); }
+  .payslip-row.deduction span:last-child { color: var(--neg); }
+  .payslip-row.total { border-bottom: none; border-top: 1px solid var(--line-strong); font-weight: 600; }
+  .payslip-row.total span:first-child { color: var(--ink); }
+  .payslip-row.net { font-size: 15px; }
+  .payslip-row.net span:last-child { color: var(--accent); }
+  .ledger .payslip-row { padding: 4px 0; }
+  .ledger h3, .payslip-col h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  .payslip-grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
+  @media (min-width: 640px) { .payslip-grid { grid-template-columns: 1fr 1fr; gap: 32px; } }
+  .payslip-note { font-size: 11px; color: var(--faint); margin-top: 14px; line-height: 1.55; }
+
+  /* Panel 3: log form */
+  form#log-form { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 12px; }
+  .span2 { grid-column: span 2; } .span3 { grid-column: span 3; } .span6 { grid-column: 1 / -1; }
+  @media (max-width: 559px) { .span2, .span3 { grid-column: 1 / -1; } }
+  .live-preview { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 13px; color: var(--muted); padding: 6px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .live-preview b { color: var(--ink); font-weight: 600; }
+  .live-preview .ot-label b { color: var(--accent); }
+  .form-actions { display: flex; gap: 10px; }
+
+  /* Panel 4: tabs */
+  .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+  .tab { background: none; color: var(--muted); font-size: 14px; font-weight: 500; padding: 0 0 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tab:hover { color: var(--ink); }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+  .records-top select { width: 100%; }
+  .att-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 12px; padding: 9px 12px; background: var(--accent-soft); border-radius: var(--radius); font-size: 13px; }
+  .att-row .att-label { font-weight: 500; color: var(--ink); }
+  .att-row .radio-group { gap: 16px; }
+  .att-row .radio-group label { font-size: 13px; }
+  .att-row .att-hint { font-size: 12px; color: var(--muted); }
+
+  /* Calendar */
+  .cal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .cal-head h3 { flex: 1; text-align: center; font-size: 14px; font-weight: 600; }
+  .cal-nav { padding: 2px 11px; font-size: 16px; line-height: 1.3; }
+  .cal-dow, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  .cal-dow span { font-size: 11px; color: var(--faint); text-align: center; padding: 2px 0; }
+  .cal-cell { min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 5px; text-align: left; color: var(--ink); display: flex; flex-direction: column; gap: 1px; font-size: 12px; min-width: 0; }
+  .cal-cell:hover { border-color: var(--line-strong); }
+  .cal-cell.blank { background: transparent; border-color: transparent; cursor: default; }
+  .cal-cell.sun .cal-n { color: var(--faint); }
+  .cal-cell.today .cal-n { color: var(--accent); font-weight: 700; text-decoration: underline; }
+  .cal-cell.future { border-style: dashed; }
+  .cal-cell.cut { box-shadow: inset 3px 0 0 var(--accent); }
+  .cal-cell.selected { background: var(--accent-soft); border-color: var(--accent); }
+  .cal-n { font-weight: 600; font-size: 12px; }
+  .cal-b { font-size: 10px; line-height: 1.2; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cal-b.neg { color: var(--neg); }
+  .cal-b.mute { color: var(--muted); }
+  .cal-sel { display: flex; justify-content: space-between; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .cal-sel .link-btn { margin-left: 12px; }
+  .cal-legend { font-size: 11px; color: var(--faint); margin-top: 6px; }
+  .cal-sums { margin-top: 10px; border-top: 1px solid var(--line); }
+  .cal-sum { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .cal-sum-l { color: var(--muted); }
+  .cal-sum-r { display: flex; flex-direction: column; align-items: flex-end; }
+  .cal-sum-r b { font-size: 13px; font-weight: 600; }
+  .multi-note { font-size: 12px; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 6px 10px; }
+
+  /* Date field + multi-date picker popup */
+  .date-trigger { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 8px 10px; font: inherit; font-size: 14px; color: var(--ink); text-align: left; }
+  .date-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .date-trigger svg { width: 14px; height: 14px; flex: none; color: var(--faint); }
+  .datepop { position: fixed; z-index: 50; width: 296px; max-width: calc(100vw - 16px); background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.28); padding: 12px; }
+  .dp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .dp-head strong { font-size: 14px; font-weight: 600; }
+  .dp-nav { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 6px; width: 30px; height: 28px; font-size: 16px; line-height: 1; }
+  .dp-nav:hover { background: var(--line); }
+  .dp-dow, .dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+  .dp-dow span { font-size: 11px; color: var(--faint); padding: 2px 0; }
+  .dp-cell { position: relative; height: 34px; background: transparent; color: var(--ink); border: 1px solid transparent; border-radius: 8px; font-size: 13px; }
+  .dp-cell:hover { background: var(--line); }
+  .dp-cell.sun { color: var(--faint); }
+  .dp-cell.today { border-color: var(--accent); }
+  .dp-cell.selected, .dp-cell.selected:hover { background: var(--accent); color: var(--on-ink); font-weight: 600; }
+  .dp-cell.has::after { content: ""; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+  .dp-cell.selected.has::after { background: var(--on-ink); }
+  .dp-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+  .dp-foot .btn { padding: 5px 14px; font-size: 13px; }
+  .dp-count { font-size: 12px; color: var(--muted); flex: 1; text-align: center; }
+  .dp-hint { font-size: 11px; color: var(--faint); margin-top: 8px; }
+  .summary-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 14px 0 6px; }
+  @media (max-width: 559px) { .summary-strip { grid-template-columns: repeat(2, 1fr); } }
+  .summary-strip .k { font-size: 12px; color: var(--muted); }
+  .summary-strip .v { font-size: 15px; font-weight: 600; }
+  .summary-strip .v.rose { color: var(--neg); }
+  .summary-strip .v.emerald, .summary-strip .v.amber { color: var(--accent); }
+  .payslip-row.allowance span:last-child { color: var(--accent); }
+  tr.absent td { color: var(--neg); }
+  tr.absent td:first-child { color: var(--ink); }
+  .day-tag { display: inline-block; margin-left: 6px; font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 460px; }
+  th { text-align: left; font-size: 12px; font-weight: 500; color: var(--faint); padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line-strong); }
+  td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); }
+  th:nth-child(n+4):nth-child(-n+7), td:nth-child(n+4):nth-child(-n+7) { text-align: right; }
+  .rec-table { min-width: 520px; }
+  .rec-table th:nth-child(n+4):nth-child(-n+7), .rec-table td:nth-child(n+4):nth-child(-n+7) { text-align: left; }
+  .rec-table th:nth-child(n+5):nth-child(-n+8), .rec-table td:nth-child(n+5):nth-child(-n+8) { text-align: right; }
+  .rec-table th.sel, .rec-table td.sel { width: 28px; padding-right: 6px; }
+  .rec-table input[type="checkbox"] { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--ink); vertical-align: middle; }
+  tr.rec-selected td { background: var(--line); }
+  .rec-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 13px; }
+  .rec-bar .count { font-weight: 500; margin-right: auto; }
+  .rec-bar .btn { padding: 5px 14px; font-size: 13px; }
+  .rec-bar .btn.danger { background: var(--neg); color: #fff; }
+  td.ot { color: var(--accent); font-weight: 500; }
+  td.actions, th:last-child { text-align: right; white-space: nowrap; padding-right: 0; }
+  #no-records { text-align: center; color: var(--faint); padding: 28px 0; }
+
+  .settings-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 560px) { .settings-grid { grid-template-columns: 1fr 1fr; } }
+  .settings-grid .full { grid-column: 1 / -1; }
+  .section-sub { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+  .radio-group { display: flex; gap: 22px; flex-wrap: wrap; }
+  .radio-group label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--ink); font-weight: 400; cursor: pointer; }
+  .radio-group input { accent-color: var(--accent); margin: 0; }
+  .salary-history h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+  .salary-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .salary-row .cur { color: var(--accent); font-size: 11px; margin-left: 8px; }
+  .salary-row .amt { font-weight: 600; }
+  .foot { font-size: 11px; color: var(--faint); margin-top: 14px; }
+
+  /* Module switch + Budget tracker */
+  :root { --needs: #3a6ea5; --wants: #b7791f; --savings: var(--accent); }
+  :root[data-theme="dark"] { --needs: #7fb0e6; --wants: #e0b05a; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --needs: #7fb0e6; --wants: #e0b05a; } }
+  .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: none; padding: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius); }
+  .menu-btn:hover { background: var(--line); }
+  .menu-btn svg { width: 18px; height: 18px; }
+  .drawer-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 40; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; bottom: 0; left: 0; width: min(280px, 82vw); z-index: 41; background: var(--surface); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; transform: translateX(-100%); visibility: hidden; transition: transform .2s ease, visibility 0s linear .2s; }
+  .drawer.open { transform: none; visibility: visible; transition: transform .2s ease; }
+  .drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 0 6px; }
+  .drawer-head h2 { font-size: 15px; font-weight: 600; }
+  .drawer-close { background: transparent; color: var(--muted); font-size: 22px; line-height: 1; padding: 2px 8px; border-radius: 6px; }
+  .drawer-close:hover { color: var(--ink); background: var(--line); }
+  .view-switch { display: flex; flex-direction: column; gap: 4px; }
+  .vs-btn { background: transparent; color: var(--muted); font-size: 14px; font-weight: 500; padding: 10px 12px; border-radius: 8px; text-align: left; width: 100%; }
+  .vs-btn:hover { color: var(--ink); background: var(--line); }
+  .vs-btn[aria-selected="true"] { background: var(--ink); color: var(--on-ink); }
+
+  /* Budget reminders: card under the Add expense form */
+  .sticky-note { margin-top: 16px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 13px; }
+  .sn-tab { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; background: transparent; color: var(--ink); padding: 10px 12px; font-size: 13px; font-weight: 600; text-align: left; border-radius: var(--radius); }
+  .sn-tab .sn-count { font-weight: 400; font-size: 12px; color: var(--muted); }
+  .sn-body { padding: 0 12px 12px; border-top: 1px solid var(--line); }
+  .sticky-note.collapsed .sn-body { display: none; }
+  .sn-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .sn-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sn-amt { font-weight: 600; white-space: nowrap; }
+  .sn-link { background: none; color: var(--muted); font-size: 12px; padding: 0 2px; }
+  .sn-link:hover { color: var(--ink); }
+  .sn-item .sn-link[data-sn-del]:hover { color: var(--neg); }
+  .sn-for { margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+  .sn-foot .sn-link { font-weight: 400; text-decoration: underline; }
+  .sn-empty { color: var(--faint); padding: 10px 0 2px; }
+  .sn-add { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 6px; margin-top: 10px; }
+  .sn-date { margin: 10px 0 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .sn-date + .sn-item { border-top: none; }
+  .sn-add input { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 8px; font-size: 13px; font-family: inherit; min-width: 0; width: 100%; }
+  .sn-btn { background: var(--ink); color: var(--on-ink); border-radius: var(--radius); padding: 6px 12px; font-size: 12px; font-weight: 500; }
+  .sn-more { margin-top: 8px; font-size: 12px; }
+  .sn-more summary { cursor: pointer; color: var(--muted); }
+  .sn-more-list { max-height: 150px; overflow-y: auto; margin-top: 6px; display: grid; gap: 4px; }
+  .sn-more-list label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .sn-more-list .sn-all { color: var(--muted); text-decoration: underline; background: none; font-size: 12px; justify-self: start; padding: 0; }
+  .sn-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 12px; font-weight: 600; }
+
+  /* Workout module */
+  .wk-form { display: flex; flex-direction: column; gap: 10px; }
+  .wk-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .wk-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .wk-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); background: var(--accent-soft); border-radius: var(--radius); padding: 8px 10px; }
+  .wk-hint .link-btn { color: var(--accent); font-size: 12px; }
+  .wk-actions { display: flex; align-items: center; gap: 10px; }
+  .toast.err { color: var(--neg); }
+  .wk-group + .wk-group { margin-top: 16px; }
+  .wk-group-title { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); padding-bottom: 6px; border-bottom: 1px solid var(--line-strong); }
+  .wk-group-title span { font-weight: 400; color: var(--faint); text-transform: none; letter-spacing: 0; }
+  .wk-card { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .wk-group-title + .wk-card { padding-top: 10px; }
+  .wk-group .wk-card:last-child { border-bottom: none; }
+  .wk-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+  .wk-card .name { font-weight: 600; font-size: 14px; }
+  .wk-tag { font-size: 11px; font-weight: 400; color: var(--faint); margin-left: 8px; }
+  .wk-last { font-size: 12px; color: var(--muted); }
+  .wk-next { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+  .wk-next .lbl { font-size: 12px; font-weight: 500; color: var(--accent); }
+  .wk-next .val { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .wk-why { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+  .wk-card.warn .wk-next .lbl { color: var(--neg); }
+  .wk-prof { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .wk-prof .full { grid-column: 1 / -1; }
+  .wk-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .wk-stats .k { font-size: 12px; color: var(--muted); }
+  .wk-stats .v { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  .wk-bmi-note { font-size: 12px; color: var(--faint); margin-top: 8px; }
+  .wk-plan { margin-top: 12px; padding: 12px 14px; background: var(--accent-soft); border-radius: var(--radius); display: grid; gap: 10px; }
+  .wk-plan .k { font-size: 12px; font-weight: 500; color: var(--accent); }
+  .wk-plan .v { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+  .wk-plan .s { font-size: 12px; color: var(--muted); margin-top: 1px; line-height: 1.4; }
+  .wk-plan .we { padding-top: 10px; border-top: 1px solid var(--line-strong); }
+  .wk-table th.num, .wk-table td.num { text-align: right; }
+  .wk-table th.lft, .wk-table td.lft { text-align: left; }
+  .wk-table td .day-tag { margin-left: 8px; }
+  .wk-note { font-size: 12px; color: var(--faint); }
+  .wk-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+  .wk-toolbar select { width: auto; max-width: 100%; padding: 5px 8px; font-size: 13px; }
+
+  .bg-income { padding: 12px 14px; background: var(--accent-soft); border-radius: var(--radius); margin-top: 12px; }
+  .bg-income .label { font-size: 13px; color: var(--accent); font-weight: 500; }
+  .bg-income .value { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; margin-top: 2px; }
+  .bg-income .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .bg-income .link-btn { margin-top: 6px; font-size: 12px; }
+  .bg-ovr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  .bg-ovr .field { flex: 1 1 140px; }
+  .bg-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .bg-kpis .k { font-size: 12px; color: var(--muted); }
+  .bg-kpis .v { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  .bg-kpis .v.neg, .bg-nums .v.neg { color: var(--neg); }
+  .bg-kpis .bg-total-sav { grid-column: 1 / -1; padding-top: 12px; border-top: 1px solid var(--line); }
+  .bg-kpis .bg-total-sav .v { color: var(--savings); }
+  .bg-kpis .bg-total-sav .s { font-size: 11px; color: var(--faint); margin-top: 1px; }
+  .bg-track { height: 6px; background: var(--line); border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .bg-track > div { height: 100%; background: var(--c, var(--accent)); border-radius: 6px; transition: width .3s ease; }
+  .bg-track.over > div { background: var(--neg); }
+  .bg-foot-link { margin-top: auto; padding-top: 14px; }
+
+  .bg-cat { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .bg-cat:first-child { padding-top: 0; }
+  .bg-cat-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .bg-cat-name { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .bg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+  .bg-cat-hint { font-size: 11px; color: var(--faint); margin-top: 1px; }
+  .bg-pct { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 12px; color: var(--muted); }
+  .bg-pct input { width: 58px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 4px 6px; font: inherit; font-size: 13px; color: var(--ink); text-align: right; }
+  .bg-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+  .bg-nums .k { font-size: 12px; color: var(--muted); }
+  .bg-nums .v { font-size: 15px; font-weight: 600; }
+  .bg-split-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: auto; padding-top: 12px; font-size: 12px; color: var(--muted); }
+  .bg-split-foot .warn { color: var(--neg); }
+
+  form#bg-form { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 12px; }
+  .bg-list-top { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 4px; }
+  .bg-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { background: transparent; color: var(--muted); border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 500; }
+  .chip:hover { color: var(--ink); }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .bg-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .bg-row-main { min-width: 0; }
+  .bg-row-name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bg-row-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .bg-row-right { text-align: right; white-space: nowrap; }
+  .bg-row-amt { font-weight: 600; }
+  .bg-empty { text-align: center; color: var(--faint); padding: 28px 0; }
+
+  /* Shortage dialog */
+  .radio-group.col { flex-direction: column; gap: 9px; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .45); }
+  .modal { width: min(440px, 100%); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 14px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 12px; padding: 18px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+  .modal h3 { font-size: 17px; font-weight: 600; color: var(--neg); }
+  .modal-sub { font-size: 13px; color: var(--muted); margin-top: -8px; }
+  .modal-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 480px) { .modal-row { grid-template-columns: 1fr; } }
+  .modal-actions { display: flex; gap: 10px; }
+  .bg-cover { display: block; margin-top: 8px; text-align: left; color: var(--neg); font-size: 13px; font-weight: 600; }
+  .bg-cover:hover { color: var(--neg); text-decoration: underline; }
+  .modal-err { font-size: 12px; color: var(--neg); margin-top: -6px; }
+  .modal-err:empty { display: none; }
+  .bg-adj { font-size: 11px; color: var(--faint); margin-top: 6px; }
+  .bg-cat .bg-cover { margin-top: 6px; font-size: 12px; }
+  .bg-funds-title { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 6px; }
+  .bg-row-amt.plus { color: var(--accent); }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="menu-btn" id="menu-btn" aria-label="Open menu" aria-controls="side-drawer" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div>
+        <h1 id="app-title">Overtime tracker</h1>
+        <p class="subtitle" id="app-subtitle">Mon–Sat, 7:00 AM–4:00 PM. DOLE 313-day basis.</p>
+      </div>
+    </div>
+    <div class="rate-badges">
+      <span id="rate-hourly">Hourly: ₱--</span>
+      <span id="rate-ot">OT/hr: ₱--</span>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme">
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <span id="theme-toggle-label">Dark</span>
+      </button>
+    </div>
+  </div>
+
+  <main class="grid" id="view-overtime">
+
+    <!-- 1. Current cut-off -->
+    <section class="panel">
+      <div class="panel-head"><h2>Current cut-off</h2></div>
+      <div class="kpi">
+        <div><p class="label">Pending OT pay</p><p class="sub" id="card-ot-hours">0 OT hrs this cut-off</p></div>
+        <p class="value" id="card-ot-pay">₱0.00</p>
+      </div>
+      <div class="kpi">
+        <div><p class="label">Overtime hours</p><p class="sub" id="card-days-logged">0 days logged</p></div>
+        <p class="value" id="card-hours-worked">0.0</p>
+      </div>
+      <div class="kpi">
+        <div><p class="label">Est. take-home</p><p class="sub" id="card-take-home-sub">--</p></div>
+        <p class="value" id="card-take-home">₱0.00</p>
+      </div>
+      <div class="progress">
+        <div class="progress-top"><p class="title">Progress to next payday</p><p id="progress-days">-- days left</p></div>
+        <div class="progress-track"><div id="progress-bar" class="progress-fill" style="width:0%"></div></div>
+        <p class="progress-label" id="progress-label">--</p>
+      </div>
+    </section>
+
+    <!-- 2. OT goal and payday estimate -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>OT goal</h2>
+        <p class="panel-sub" id="goal-sub">Pick a payday and a target.</p>
+      </div>
+
+      <div class="goal-controls">
+        <div class="field">
+          <label for="goal-payday">Payday</label>
+          <select id="goal-payday"></select>
+        </div>
+        <div class="field">
+          <label for="goal-input">Target OT hours</label>
+          <input type="number" id="goal-input" min="0" step="0.25" placeholder="e.g. 20">
+        </div>
+        <button type="button" class="btn" id="goal-save-btn">Set goal</button>
+        <button type="button" class="link-btn delete" id="goal-clear-btn">Clear</button>
+      </div>
+
+      <p class="goal-empty" id="goal-empty">No goal set for this payday yet.</p>
+
+      <div id="goal-results" class="goal-body hidden">
+        <div class="goal-left">
+          <div class="estimate">
+            <p class="label" id="goal-est-label">Estimated salary</p>
+            <p class="value" id="goal-net">₱0.00</p>
+            <p class="sub" id="goal-gain"></p>
+          </div>
+          <div class="pace-grid">
+            <div><p class="k">Done</p><p class="v" id="goal-done">0.0 hrs</p><p class="s" id="goal-done-sub">--</p></div>
+            <div><p class="k">Needed</p><p class="v" id="goal-remaining">0.0 hrs</p><p class="s" id="goal-remaining-sub">--</p></div>
+            <div><p class="k">Per work day</p><p class="v" id="goal-perday">--</p><p class="s" id="goal-perday-sub">--</p></div>
+          </div>
+          <div class="progress-head"><span>OT hours vs goal</span><strong id="goal-progress-val">0.0 / 0 hrs</strong></div>
+          <div class="progress-track"><div id="goal-bar" class="progress-fill" style="width:0%"></div></div>
+          <p class="goal-status" id="goal-status">--</p>
+        </div>
+
+        <div class="ledger">
+          <h3>How it adds up</h3>
+          <div class="payslip-row"><span>Basic pay (semi-monthly)</span><span id="goal-basic">₱0.00</span></div>
+          <div class="payslip-row deduction hidden" id="goal-nwnp-row"><span>No work, no pay</span><span id="goal-nwnp">₱0.00</span></div>
+          <div class="payslip-row"><span id="goal-ot-label">Overtime</span><span id="goal-ot">₱0.00</span></div>
+          <div class="payslip-row hidden" id="goal-premium-row"><span>Holiday premium</span><span id="goal-premium">₱0.00</span></div>
+          <div class="payslip-row total"><span>Gross pay</span><span id="goal-gross">₱0.00</span></div>
+          <div class="payslip-row deduction"><span>SSS (half share)</span><span id="goal-sss">₱0.00</span></div>
+          <div class="payslip-row deduction hidden" id="goal-ph-row"><span>PhilHealth (monthly share)</span><span id="goal-ph">₱0.00</span></div>
+          <div class="payslip-row deduction hidden" id="goal-pi-row"><span>Pag-IBIG (monthly fixed)</span><span id="goal-pi">₱0.00</span></div>
+          <div class="payslip-row total"><span>Total deductions</span><span id="goal-deduct">₱0.00</span></div>
+          <div class="payslip-row allowance hidden" id="goal-perf-row"><span>Perfect attendance allowance</span><span id="goal-perf">₱0.00</span></div>
+          <div class="payslip-row allowance hidden" id="goal-rice-row"><span>Rice allowance</span><span id="goal-rice">₱0.00</span></div>
+          <div class="payslip-row total net"><span>Take-home pay</span><span id="goal-net2">₱0.00</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Log a work day -->
+    <section class="panel">
+      <div class="panel-head"><h2>Log a work day</h2></div>
+      <form id="log-form">
+        <input type="hidden" id="log-id" value="">
+        <div class="field span2"><label>Date <span class="hint">(pick several)</span></label>
+          <input type="hidden" id="log-date">
+          <button type="button" class="date-trigger" id="date-trigger" aria-haspopup="dialog" aria-expanded="false"><span id="date-trigger-text">--</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg></button></div>
+        <div class="field span2"><label>Time in</label><input type="time" id="time-in" value="07:00" required></div>
+        <div class="field span2"><label>Time out</label><input type="time" id="time-out" value="16:00" required></div>
+        <div class="multi-note span6 hidden" id="multi-note"></div>
+
+        <div class="live-preview span6">
+          <span>Worked <b id="calc-worked">0.0 hrs</b></span>
+          <span>Regular <b id="calc-regular">0.0 hrs</b></span>
+          <span class="ot-label">Estimated OT <b id="calc-ot">0.0 hrs</b></span>
+        </div>
+
+        <div class="field span2"><label>Approved OT <span class="hint">(override)</span></label><input type="number" step="0.25" min="0" id="approved-ot" placeholder="auto"></div>
+        <div class="field span2"><label for="day-type">Day type</label><select id="day-type" title="Holiday (worked): pick double pay or +30% below. Paid day off: a holiday or leave you did not work but still get paid for. No work, no pay: one daily rate is deducted."><option value="regular">Regular day</option><option value="holiday">Holiday (worked)</option><option value="paid_off">Paid day off</option><option value="absent">No work, no pay</option></select></div>
+        <div class="field span2"><label>Notes <span class="hint">(optional)</span></label><input type="text" id="log-notes" placeholder="optional"></div>
+
+        <div class="field span6 hidden" id="holiday-rate-wrap">
+          <label>Holiday pay rate</label>
+          <div class="radio-group">
+            <label><input type="radio" name="holiday-rate" id="rate-double" value="double" checked> Double pay (200%)</label>
+            <label><input type="radio" name="holiday-rate" id="rate-plus30" value="plus30"> +30% (130%)</label>
+          </div>
+        </div>
+
+        <div class="form-actions span6">
+          <button type="submit" class="btn" id="submit-btn">Save log</button>
+          <button type="button" class="btn ghost hidden" id="cancel-edit-btn">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 4. Records / breakdown / settings -->
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="records" aria-selected="true">Records</button>
+        <button type="button" class="tab" role="tab" data-tab="calendar" aria-selected="false">Calendar</button>
+        <button type="button" class="tab" role="tab" data-tab="breakdown" aria-selected="false">Breakdown</button>
+        <button type="button" class="tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
+      </div>
+
+      <div class="tab-pane" id="tab-records">
+        <div class="records-top"><select id="cutoff-filter" aria-label="Cut-off period"></select></div>
+        <div class="att-row hidden" id="att-row">
+          <span class="att-label">Perfect attendance allowance</span>
+          <div class="radio-group" role="radiogroup" aria-label="Perfect attendance for this cut-off">
+            <label><input type="radio" name="att" id="att-yes" value="yes"> Earned</label>
+            <label><input type="radio" name="att" id="att-no" value="no"> Not earned</label>
+          </div>
+          <span class="att-hint" id="att-hint"></span>
+          <button type="button" class="link-btn hidden" id="att-auto">Reset to auto</button>
+        </div>
+        <div class="summary-strip">
+          <div><p class="k">Regular pay</p><p class="v" id="sum-regular-pay">₱0.00</p></div>
+          <div><p class="k">OT pay</p><p class="v emerald" id="sum-ot-pay">₱0.00</p></div>
+          <div><p class="k">Deductions</p><p class="v rose" id="sum-deductions">₱0.00</p></div>
+          <div><p class="k">Allowances</p><p class="v emerald" id="sum-allowances">₱0.00</p></div>
+          <div><p class="k">Take-home</p><p class="v amber" id="sum-total-pay">₱0.00</p></div>
+        </div>
+        <div class="rec-bar hidden" id="rec-bar">
+          <span class="count" id="rec-count">0 selected</span>
+          <button type="button" class="link-btn" id="rec-clear">Clear</button>
+          <button type="button" class="btn danger" id="rec-delete-sel">Delete selected</button>
+        </div>
+        <div class="table-wrap">
+          <table class="rec-table">
+            <thead><tr><th class="sel"><input type="checkbox" id="rec-select-all" aria-label="Select all logs"></th><th>Date</th><th>In</th><th>Out</th><th>Worked</th><th>Reg.</th><th>OT</th><th>OT pay</th><th></th></tr></thead>
+            <tbody id="records-body"></tbody>
+          </table>
+          <p id="no-records" class="hidden">No logs for this cut-off yet.</p>
+        </div>
+      </div>
+
+      <div class="tab-pane hidden" id="tab-calendar">
+        <div class="cal-head">
+          <button type="button" class="btn ghost cal-nav" id="cal-prev" aria-label="Previous month">&lsaquo;</button>
+          <h3 id="cal-title">--</h3>
+          <button type="button" class="btn ghost cal-nav" id="cal-next" aria-label="Next month">&rsaquo;</button>
+          <button type="button" class="link-btn" id="cal-today">Today</button>
+        </div>
+        <div class="cal-dow"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+        <div class="cal-grid" id="cal-grid"></div>
+        <div class="cal-sel">
+          <span id="cal-sel-text">Click dates to select. Shift-click selects a range.</span>
+          <span>
+            <button type="button" class="link-btn hidden" id="cal-clear">Clear</button>
+            <button type="button" class="link-btn delete hidden" id="cal-remove">Remove logs</button>
+          </span>
+        </div>
+        <p class="cal-legend">Dashed = upcoming. Green edge on the 16th = second cut-off starts. Shift-click skips Sundays.</p>
+        <div class="cal-sums" id="cal-sums"></div>
+      </div>
+
+      <div class="tab-pane hidden" id="tab-breakdown">
+        <p class="section-sub" id="payslip-period-label">--</p>
+        <div class="payslip-grid">
+          <div class="payslip-col">
+            <h3>Earnings</h3>
+            <div class="payslip-row"><span>Basic pay (semi-monthly)</span><span id="ps-basic">₱0.00</span></div>
+            <div class="payslip-row deduction hidden" id="ps-nwnp-row"><span id="ps-nwnp-label">No work, no pay</span><span id="ps-nwnp">₱0.00</span></div>
+            <div class="payslip-row"><span>Overtime pay</span><span id="ps-ot">₱0.00</span></div>
+            <div class="payslip-row hidden" id="ps-premium-row"><span>Holiday premium</span><span id="ps-premium">₱0.00</span></div>
+            <div class="payslip-row total"><span>Gross pay</span><span id="ps-gross">₱0.00</span></div>
+          </div>
+          <div class="payslip-col">
+            <h3>Deductions</h3>
+            <div class="payslip-row deduction"><span id="ps-sss-label">SSS</span><span id="ps-sss">₱0.00</span></div>
+            <div class="payslip-row deduction"><span id="ps-philhealth-label">PhilHealth</span><span id="ps-philhealth">₱0.00</span></div>
+            <div class="payslip-row deduction"><span id="ps-pagibig-label">Pag-IBIG</span><span id="ps-pagibig">₱0.00</span></div>
+            <div class="payslip-row total"><span>Total deductions</span><span id="ps-total-deductions">₱0.00</span></div>
+          </div>
+        </div>
+        <div class="payslip-col hidden" id="ps-allow-wrap" style="margin-top:14px;">
+          <h3>Allowances <span style="font-weight:400;color:var(--faint);">(fixed, added after deductions)</span></h3>
+          <div class="payslip-row allowance hidden" id="ps-perf-row"><span id="ps-perf-label">Perfect attendance allowance</span><span id="ps-perf">₱0.00</span></div>
+          <div class="payslip-row allowance hidden" id="ps-rice-row"><span>Rice allowance (half of monthly)</span><span id="ps-rice">₱0.00</span></div>
+        </div>
+        <div class="payslip-row total net" style="margin-top:14px;"><span>Net take-home pay</span><span id="ps-net">₱0.00</span></div>
+        <p class="payslip-note">SSS employee share: 5% of Monthly Salary Credit (2026 table, min ₱5,000 / max ₱35,000 MSC), estimated per cut-off from that cut-off's gross pay and split across both paydays. PhilHealth employee share: 2.5% of monthly basic salary (floor ₱10,000 / ceiling ₱100,000; OT excluded), deducted in full on the 5th payday. Pag-IBIG: fixed ₱200, deducted in full on the 20th payday. No work, no pay: only the days you log as "No work, no pay" are deducted (one daily rate each); nothing is deducted automatically. Holiday work pays 200% (double) or 130% (+30%), whichever you pick, for regular hours (on Sundays the full rate; on other days only the extra 100% or 30% on top of basic pay). OT on those days is 260% or 169%. Allowances are fixed: they are added after deductions, are not part of the SSS computation, and are never deducted. These are estimates only; always check your actual payslip.</p>
+      </div>
+
+      <div class="tab-pane hidden" id="tab-settings">
+        <p class="section-sub">When something changes (a raise, a new allowance), set the date it starts. Earlier cut-offs keep their own salary, allowances and deductions.</p>
+        <div class="settings-grid">
+          <div class="field">
+            <label for="salary-input">Monthly salary</label>
+            <div class="money-input"><span>₱</span><input type="number" id="salary-input" min="1" step="0.01" placeholder="e.g. 20000"></div>
+          </div>
+          <div class="field">
+            <label for="salary-effective">Effective from <span class="hint">(blank = today)</span></label>
+            <input type="date" id="salary-effective">
+          </div>
+          <div class="field">
+            <label for="perfect-amount">Perfect attendance allowance <span class="hint">(per cut-off)</span></label>
+            <div class="money-input"><span>₱</span><input type="number" id="perfect-amount" min="0" step="0.01" placeholder="e.g. 250"></div>
+          </div>
+          <div class="field">
+            <label for="rice-amount">Rice allowance <span class="hint">(per month, split across both cut-offs)</span></label>
+            <div class="money-input"><span>₱</span><input type="number" id="rice-amount" min="0" step="0.01" placeholder="e.g. 1000"></div>
+          </div>
+          <div class="full">
+            <button type="button" class="btn" id="save-salary-btn">Save settings</button>
+            <p class="toast" id="settings-toast"></p>
+          </div>
+          <div class="full salary-history">
+            <h3>Salary history</h3>
+            <div id="salary-history-list"></div>
+          </div>
+          <div class="full salary-history">
+            <h3>Allowance history</h3>
+            <div id="allowance-history-list"></div>
+          </div>
+        </div>
+        <p class="foot"><span id="footer-rates">Rates auto-computed from your monthly salary</span>. 313-day DOLE divisor. Saved locally in this browser.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===================== BUDGET TRACKER ===================== -->
+  <main class="grid hidden" id="view-budget">
+
+    <!-- B1. Take-home for the cut-off (from the overtime tracker) -->
+    <section class="panel">
+      <div class="panel-head"><h2>Take-home</h2><p class="panel-sub" id="bg-sub">--</p></div>
+      <div class="field">
+        <label for="bg-cutoff">Cut-off</label>
+        <select id="bg-cutoff"></select>
+      </div>
+      <div class="bg-income">
+        <p class="label" id="bg-income-label">Take-home from overtime tracker</p>
+        <p class="value" id="bg-income">₱0.00</p>
+        <p class="sub" id="bg-income-note"></p>
+        <p class="sub hidden" id="bg-funds-note"></p>
+        <button type="button" class="link-btn" id="bg-edit-income">Use a different amount</button>
+        <div class="bg-ovr hidden" id="bg-ovr">
+          <div class="field"><div class="money-input"><span>₱</span><input type="number" id="bg-ovr-input" min="0" step="0.01" placeholder="Actual amount received" aria-label="Take-home amount"></div></div>
+          <button type="button" class="btn" id="bg-ovr-save">Save</button>
+          <button type="button" class="link-btn hidden" id="bg-ovr-reset">Use tracker amount</button>
+        </div>
+      </div>
+      <div class="bg-kpis">
+        <div><p class="k">Spent</p><p class="v" id="bg-spent">₱0.00</p></div>
+        <div><p class="k" id="bg-left-label">Left to spend</p><p class="v" id="bg-left">₱0.00</p></div>
+        <div class="bg-total-sav"><p class="k">Total savings</p><p class="v" id="bg-total-savings">₱0.00</p><p class="s">Everything you've added as Savings, across all cut-offs</p></div>
+      </div>
+      <div class="bg-track" id="bg-track"><div id="bg-bar" style="width:0%"></div></div>
+      <p class="progress-label" id="bg-bar-label">--</p>
+      <button type="button" class="link-btn bg-cover hidden" id="bg-cover"></button>
+      <div class="bg-foot-link"><button type="button" class="link-btn" id="bg-open-breakdown">View this cut-off's pay breakdown &rarr;</button></div>
+    </section>
+
+    <!-- B2. Needs / Wants / Savings -->
+    <section class="panel">
+      <div class="panel-head"><h2>Needs, wants &amp; savings</h2><p class="panel-sub">Targets are % of take-home</p></div>
+      <div id="bg-cats"></div>
+      <div class="bg-split-foot">
+        <span id="bg-split-note">--</span>
+        <button type="button" class="link-btn" id="bg-split-reset">Reset to 50/30/20</button>
+      </div>
+    </section>
+
+    <!-- B3. Add expense -->
+    <section class="panel">
+      <div class="panel-head"><h2 id="bg-form-title">Add expense</h2></div>
+      <form id="bg-form">
+        <input type="hidden" id="bg-id" value="">
+        <div class="field span3"><label for="bg-name">What for? <span class="hint">(optional)</span></label><input type="text" id="bg-name" placeholder="e.g. Rent, groceries" maxlength="60"></div>
+        <div class="field span3"><label for="bg-amount">Amount</label><div class="money-input"><span>₱</span><input type="number" id="bg-amount" min="0" step="0.01" placeholder="0.00" required></div></div>
+        <div class="field span6">
+          <label>Category</label>
+          <div class="radio-group" role="radiogroup" aria-label="Expense category">
+            <label><input type="radio" name="bg-cat" value="needs" checked> Needs</label>
+            <label><input type="radio" name="bg-cat" value="wants"> Wants</label>
+            <label><input type="radio" name="bg-cat" value="savings"> Savings</label>
+          </div>
+        </div>
+        <div class="field span3"><label for="bg-date">Date</label><input type="date" id="bg-date"></div>
+        <div class="form-actions span3" style="align-items:flex-end">
+          <button type="submit" class="btn" id="bg-submit">Add expense</button>
+          <button type="button" class="btn ghost hidden" id="bg-cancel">Cancel</button>
+        </div>
+      </form>
+      <p class="toast" id="bg-toast"></p>
+      <!-- Reminders: expenses to remember, a list for each payday -->
+      <aside class="sticky-note" id="bg-note" aria-label="Expense reminders">
+        <button type="button" class="sn-tab" id="bg-note-tab" aria-expanded="true" aria-controls="bg-note-body">
+          <span>Reminders</span><span class="sn-count" id="bg-note-count"></span>
+        </button>
+        <div class="sn-body" id="bg-note-body">
+          <p class="sn-for" id="bg-note-for"></p>
+          <div id="bg-note-list"></div>
+          <form class="sn-add" id="bg-note-form" autocomplete="off">
+            <input type="text" id="bg-note-name" placeholder="Expense" maxlength="60" aria-label="Expense">
+            <input type="number" id="bg-note-amt" min="0" step="0.01" placeholder="&#8369; amount" aria-label="Amount">
+            <input type="date" id="bg-note-date" aria-label="Date">
+            <button type="submit" class="sn-btn">Add</button>
+          </form>
+          <details class="sn-more" id="bg-note-more">
+            <summary id="bg-note-more-sum">Also add to other paydays</summary>
+            <div class="sn-more-list" id="bg-note-more-list"></div>
+          </details>
+          <div class="sn-foot"><span id="bg-note-total"></span><button type="button" class="sn-link hidden" id="bg-note-copy"></button></div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- B4. Expenses of the cut-off -->
+    <section class="panel">
+      <div class="panel-head"><h2>Expenses</h2><p class="panel-sub" id="bg-list-sub">--</p></div>
+      <div class="bg-list-top">
+        <div class="bg-chips" id="bg-chips" role="group" aria-label="Filter by category">
+          <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="chip" data-filter="needs" aria-pressed="false">Needs</button>
+          <button type="button" class="chip" data-filter="wants" aria-pressed="false">Wants</button>
+          <button type="button" class="chip" data-filter="savings" aria-pressed="false">Savings</button>
+        </div>
+        <button type="button" class="link-btn" id="bg-copy">Copy from previous cut-off</button>
+      </div>
+      <div id="bg-funds"></div>
+      <div id="bg-list"></div>
+    </section>
+  </main>
+
+  <main class="grid hidden" id="view-workout">
+
+    <!-- W1. Log a workout -->
+    <section class="panel">
+      <div class="panel-head"><h2 id="wk-form-title">Log a workout</h2><p class="panel-sub">Weight in kg</p></div>
+      <form class="wk-form" id="wk-form" autocomplete="off" novalidate>
+        <input type="hidden" id="wk-id">
+        <div class="wk-row2">
+          <div class="field"><label for="wk-date">Date</label><input type="date" id="wk-date"></div>
+          <div class="field"><label for="wk-type">Workout type</label>
+            <select id="wk-type">
+              <option>Chest</option><option>Back</option><option>Shoulders</option><option>Arms</option>
+              <option>Legs</option><option>Core</option><option>Full body</option><option>Other</option>
+            </select>
+          </div>
+        </div>
+        <div class="field"><label for="wk-exercise">Exercise</label>
+          <input type="text" id="wk-exercise" list="wk-exercise-list" maxlength="60" placeholder="e.g. Bench press">
+          <datalist id="wk-exercise-list"></datalist>
+        </div>
+        <div class="wk-row3">
+          <div class="field"><label for="wk-weight">Weight <span class="hint">(kg)</span></label><input type="number" id="wk-weight" min="0" step="0.5" inputmode="decimal" placeholder="0 = bodyweight"></div>
+          <div class="field"><label for="wk-sets">Sets</label><input type="number" id="wk-sets" min="1" max="30" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="wk-reps">Reps <span class="hint">(per set)</span></label><input type="number" id="wk-reps" min="1" max="200" step="1" inputmode="numeric"></div>
+        </div>
+        <div class="field"><label for="wk-notes">Notes <span class="hint">(optional)</span></label><input type="text" id="wk-notes" maxlength="120"></div>
+        <div class="wk-hint hidden" id="wk-hint"><span id="wk-hint-text"></span><button type="button" class="link-btn hidden" id="wk-use">Use these numbers</button></div>
+        <div class="wk-actions">
+          <button type="submit" class="btn" id="wk-submit">Add workout</button>
+          <button type="button" class="btn ghost hidden" id="wk-cancel">Cancel</button>
+        </div>
+        <p class="toast" id="wk-toast"></p>
+      </form>
+    </section>
+
+    <!-- W2. Progressive overload advice -->
+    <section class="panel">
+      <div class="panel-head"><h2>Progressive overload</h2><p class="panel-sub" id="wk-advice-sub">--</p></div>
+      <div id="wk-advice"></div>
+    </section>
+
+    <!-- W3. Body reference -->
+    <section class="panel">
+      <div class="panel-head"><h2>About you</h2><p class="panel-sub">For reference</p></div>
+      <form id="wk-profile" autocomplete="off">
+        <div class="wk-prof">
+          <div class="field"><label for="wk-age">Age</label><input type="number" id="wk-age" min="10" max="100" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="wk-pweight">Weight <span class="hint">(kg)</span></label><input type="number" id="wk-pweight" min="20" max="400" step="0.1" inputmode="decimal"></div>
+          <div class="field"><label for="wk-height">Height <span class="hint">(cm)</span></label><input type="number" id="wk-height" min="100" max="250" step="0.1" inputmode="decimal"></div>
+          <div class="field full"><label for="wk-goal">Training goal <span class="hint">(sets your rep range)</span></label>
+            <select id="wk-goal">
+              <option value="muscle">Build muscle (8&ndash;12 reps)</option>
+              <option value="strength">Get stronger (3&ndash;6 reps)</option>
+              <option value="endurance">Endurance (12&ndash;20 reps)</option>
+            </select>
+          </div>
+          <div class="field"><label for="wk-fmin">Workouts / week <span class="hint">(min)</span></label><input type="number" id="wk-fmin" min="1" max="7" step="1" inputmode="numeric" placeholder="2"></div>
+          <div class="field"><label for="wk-fmax">Workouts / week <span class="hint">(max)</span></label><input type="number" id="wk-fmax" min="1" max="7" step="1" inputmode="numeric" placeholder="3"></div>
+        </div>
+        <div class="wk-actions" style="margin-top:12px;">
+          <button type="submit" class="btn">Save</button>
+          <p class="toast" id="wk-profile-toast" style="margin:0;"></p>
+        </div>
+      </form>
+      <div class="wk-stats">
+        <div><p class="k">BMI</p><p class="v" id="wk-bmi">--</p></div>
+        <div><p class="k">This week</p><p class="v" id="wk-week-days">0</p></div>
+        <div><p class="k">Volume this week (kg)</p><p class="v" id="wk-week-vol">0</p></div>
+      </div>
+      <div class="progress-track" style="margin-top:12px;"><div class="progress-fill" id="wk-week-bar" style="width:0%"></div></div>
+      <p class="progress-label" id="wk-week-note"></p>
+      <div class="wk-plan" id="wk-plan"></div>
+      <p class="wk-bmi-note" id="wk-tip"></p>
+      <p class="wk-bmi-note" id="wk-bmi-note"></p>
+    </section>
+
+    <!-- W4. History -->
+    <section class="panel">
+      <div class="panel-head"><h2>History</h2><p class="panel-sub">Newest first</p></div>
+      <div class="wk-toolbar"><select id="wk-filter" aria-label="Filter by exercise"></select></div>
+      <div class="table-wrap">
+        <table class="wk-table">
+          <thead><tr><th class="lft">Date</th><th class="lft">Exercise</th><th class="num">Weight</th><th class="num">Sets &times; reps</th><th class="num">Volume</th><th class="lft"></th></tr></thead>
+          <tbody id="wk-body"></tbody>
+        </table>
+        <p id="wk-empty" class="goal-empty">No workouts logged yet.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="datepop hidden" id="datepop" role="dialog" aria-label="Choose dates">
+  <div class="dp-head">
+    <button type="button" class="dp-nav" id="dp-prev" aria-label="Previous month">&lsaquo;</button>
+    <strong id="dp-title">--</strong>
+    <button type="button" class="dp-nav" id="dp-next" aria-label="Next month">&rsaquo;</button>
+  </div>
+  <div class="dp-dow"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
+  <div class="dp-grid" id="dp-grid"></div>
+  <div class="dp-foot">
+    <button type="button" class="link-btn" id="dp-clear">Clear</button>
+    <span class="dp-count" id="dp-count"></span>
+    <button type="button" class="link-btn" id="dp-today">Today</button>
+    <button type="button" class="btn" id="dp-done">Done</button>
+  </div>
+  <p class="dp-hint" id="dp-hint"></p>
+</div>
+
+<div class="modal-backdrop hidden" id="bg-modal" role="dialog" aria-modal="true" aria-labelledby="bg-modal-title">
+  <div class="modal">
+    <h3 id="bg-modal-title">Short by ₱0.00</h3>
+    <p class="modal-sub" id="bg-modal-sub"></p>
+    <div class="field">
+      <label>Where will the money come from?</label>
+      <div class="radio-group col" id="bg-src-options" role="radiogroup" aria-label="Source of money"></div>
+    </div>
+    <div class="modal-row">
+      <div class="field"><label for="bg-src-amount">Amount to cover</label><div class="money-input"><span>₱</span><input type="number" id="bg-src-amount" min="0" step="0.01"></div></div>
+      <div class="field"><label for="bg-src-note">Note <span class="hint">(optional)</span></label><input type="text" id="bg-src-note" maxlength="60" placeholder="e.g. borrowed from Mama"></div>
+    </div>
+    <p class="modal-err" id="bg-src-err"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="bg-src-save">Add funds</button>
+      <button type="button" class="btn ghost" id="bg-src-skip">Not now</button>
+    </div>
+  </div>
+</div>
+
+
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<nav class="drawer" id="side-drawer" aria-label="Modules" aria-hidden="true">
+  <div class="drawer-head">
+    <h2>Menu</h2>
+    <button type="button" class="drawer-close" id="drawer-close" aria-label="Close menu">&times;</button>
+  </div>
+  <div class="view-switch" role="tablist" aria-label="Module">
+    <button type="button" class="vs-btn" role="tab" data-view="overtime" aria-selected="true">Overtime</button>
+    <button type="button" class="vs-btn" role="tab" data-view="budget" aria-selected="false">Budget</button>
+    <button type="button" class="vs-btn" role="tab" data-view="workout" aria-selected="false">Workout</button>
+  </div>
+</nav>
+
+<!-- Supabase login + cloud sync. cloud.js loads overtime.js, budget.js, workout.js and app.js after you sign in. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
+<script>
+(function () {
+  const drawer = document.getElementById("side-drawer");
+  const backdrop = document.getElementById("drawer-backdrop");
+  const btn = document.getElementById("menu-btn");
+  function setDrawer(open) {
+    drawer.classList.toggle("open", open);
+    backdrop.classList.toggle("open", open);
+    drawer.setAttribute("aria-hidden", String(!open));
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) { const sel = drawer.querySelector('.vs-btn[aria-selected="true"]') || drawer.querySelector(".vs-btn"); if (sel) sel.focus(); }
+    else btn.focus({ preventScroll: true });
+  }
+  btn.addEventListener("click", () => setDrawer(true));
+  backdrop.addEventListener("click", () => setDrawer(false));
+  document.getElementById("drawer-close").addEventListener("click", () => setDrawer(false));
+  // Picking a module closes the menu (the existing view-switch handler still does the switching)
+  drawer.addEventListener("click", (e) => { if (e.target.closest(".vs-btn")) setDrawer(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawer.classList.contains("open")) setDrawer(false); });
+})();
+</script>
+
+</body>
+</html>
