@@ -707,6 +707,7 @@ function refreshAll() {
   populateCutoffFilter();
   renderRecords(els.cutoffFilter.value || getCutoffPeriod(new Date()).key);
   renderCalendar();
+  renderThirteenth();
 }
 
 function resetForm() {
@@ -1096,6 +1097,78 @@ g("goal-clear-btn").addEventListener("click", () => {
   renderGoal();
 });
 g("goal-input").addEventListener("keydown", e => { if (e.key === "Enter") g("goal-save-btn").click(); });
+
+/* 13th month pay forecast: basic salary earned January to November, divided by 12.
+   Only "No work, no pay" (absent) days reduce it. OT, holiday premium and
+   allowances are not part of it. Each cut-off uses the salary in effect then. */
+const TH_MONTHS = 11; // January to November
+let thYear = new Date().getFullYear();
+
+function thirteenthMonth(year) {
+  const todayISO = toISODate(new Date());
+  const months = [];
+  let basic = 0, deducted = 0, absentDays = 0, earnedSoFar = 0;
+  for (let m = 0; m < TH_MONTHS; m++) {
+    let mBasic = 0, mDed = 0, mDays = 0, finished = true, started = false;
+    for (const day of [1, 16]) {
+      const p = getCutoffPeriod(new Date(year, m, day));
+      const t = summarizePeriod(p).totals;
+      mBasic += t.regular_pay;
+      mDed += t.no_work_deduction;
+      mDays += t.absent_days;
+      if (p.end >= todayISO) finished = false;
+      if (p.start <= todayISO) started = true;
+      if (p.end < todayISO) earnedSoFar += t.regular_pay - t.no_work_deduction;
+    }
+    mBasic = round2(mBasic); mDed = round2(mDed);
+    months.push({
+      month: new Date(year, m, 1).toLocaleString("en-US", { month: "long" }),
+      basic: mBasic, deducted: mDed, days: mDays, net: round2(mBasic - mDed),
+      status: finished ? "Done" : started ? "In progress" : "Projected",
+    });
+    basic += mBasic; deducted += mDed; absentDays += mDays;
+  }
+  basic = round2(basic); deducted = round2(deducted); earnedSoFar = round2(earnedSoFar);
+  const netBasic = round2(basic - deducted);
+  return {
+    months, basic, deducted, absentDays, netBasic, earnedSoFar,
+    remaining: round2(netBasic - earnedSoFar),
+    total: round2(netBasic / 12),
+    full: round2(basic / 12),
+  };
+}
+
+function renderThirteenth() {
+  const cur = new Date().getFullYear();
+  const sel = g("th-year");
+  sel.innerHTML = [cur - 1, cur, cur + 1].map(y => `<option value="${y}">${y}</option>`).join("");
+  sel.value = String(thYear);
+
+  const r = thirteenthMonth(thYear);
+  g("th-sub").textContent = `Basic pay from Jan 1 to Nov 30, ${thYear}, divided by 12. Full pay with no absences would be ${peso(r.full)}.`;
+  g("th-total").textContent = peso(r.total);
+  g("th-earned").textContent = peso(r.earnedSoFar);
+  g("th-remaining").textContent = peso(r.remaining);
+  g("th-reduced").textContent = r.deducted ? "\u2212" + peso(round2(r.full - r.total)) : peso(0);
+  g("th-days").textContent = String(r.absentDays);
+
+  const right = 'style="text-align:right"';
+  g("th-body").innerHTML = r.months.map(m => `<tr>
+      <td>${m.month}${m.days ? `<span class="day-tag">${m.days} absent</span>` : ""}</td>
+      <td ${right}>${peso(m.basic)}</td>
+      <td ${right}>${m.deducted ? "\u2212" + peso(m.deducted) : "\u2014"}</td>
+      <td ${right}>${peso(m.net)}</td>
+      <td style="padding-left:16px;color:var(--muted)">${m.status}</td>
+    </tr>`).join("") + `<tr style="font-weight:600">
+      <td>Total</td>
+      <td ${right}>${peso(r.basic)}</td>
+      <td ${right}>${r.deducted ? "\u2212" + peso(r.deducted) : "\u2014"}</td>
+      <td ${right}>${peso(r.netBasic)}</td>
+      <td></td>
+    </tr>`;
+}
+
+g("th-year").addEventListener("change", () => { thYear = Number(g("th-year").value); renderThirteenth(); });
 
 /* Tabs (bottom-right panel) */
 document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
