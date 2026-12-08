@@ -93,7 +93,7 @@ function ratesFor(dateISO) {
   };
 }
 const CUTOFF_HISTORY = 24; // cut-off periods available when browsing back (~1 year)
-const CUTOFF_FUTURE = 12;  // upcoming cut-offs available for previewing (~6 months)
+const CUTOFF_FUTURE = 24;  // upcoming cut-offs available for previewing (~1 year)
 const STANDARD_TIME_IN = "07:00";
 const BREAK_HOURS = 1.0;
 const REGULAR_HOURS_PER_DAY = 8.0;
@@ -814,7 +814,12 @@ els.timeIn.addEventListener("input", refreshLivePreview);
 els.timeOut.addEventListener("input", refreshLivePreview);
 els.dayType.addEventListener("change", applyDayTypeUI);
 
-els.cutoffFilter.addEventListener("change", () => renderRecords(els.cutoffFilter.value));
+// Records dropdown: show that cut-off, and move the OT goal dropdown to the
+// same payday (when it is an upcoming one the goal list contains).
+els.cutoffFilter.addEventListener("change", () => {
+  renderRecords(els.cutoffFilter.value);
+  syncGoalTo(els.cutoffFilter.value);
+});
 
 els.cancelBtn.addEventListener("click", resetForm);
 
@@ -848,6 +853,7 @@ els.form.addEventListener("submit", (e) => {
     // so it's visible right away even if it's not the current period.
     els.cutoffFilter.value = record.cutoff_key;
     renderRecords(record.cutoff_key);
+    syncGoalTo(record.cutoff_key);
     if (!stayOnCalendar) document.querySelector('.tab[data-tab="records"]').click();
   } catch (err) {
     alert(err.message);
@@ -942,12 +948,22 @@ function nextPeriod(period) {
   d.setDate(d.getDate() + 1);
   return getCutoffPeriod(d);
 }
-// The current cut-off plus the next five (about three months of paydays).
-function goalPeriods(count = 6) {
-  let p = getCutoffPeriod(new Date());
-  const out = [p];
-  while (out.length < count) { p = nextPeriod(p); out.push(p); }
-  return out;
+// Every cut-off whose payday hasn't passed yet (current one included),
+// soonest first. Uses the same list as the Records dropdown.
+function goalPeriods() {
+  const today = toISODate(new Date());
+  return listRecentCutoffs()
+    .filter(p => p.payday >= today)
+    .sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
+}
+
+// Keep the OT goal dropdown on the same payday as the Records dropdown.
+// Past cut-offs aren't in the goal list, so the goal dropdown stays as is for those.
+function syncGoalTo(key) {
+  if (goalPeriods().some(p => p.key === key)) {
+    goalKey = key;
+    renderGoal();
+  }
 }
 
 // Working days left in a cut-off (Mon–Sat). For the current cut-off, today counts unless already logged.
@@ -969,7 +985,11 @@ function workdaysLeft(period) {
 
 function renderGoal() {
   const periods = goalPeriods();
-  if (!periods.some(p => p.key === goalKey)) goalKey = periods[0].key;
+  if (!periods.some(p => p.key === goalKey)) {
+    // Default to the current cut-off (the list can start with an earlier one whose payday is still ahead).
+    const curKey = getCutoffPeriod(new Date()).key;
+    goalKey = (periods.find(p => p.key === curKey) || periods[0]).key;
+  }
   const period = periods.find(p => p.key === goalKey);
 
   const sel = g("goal-payday");
@@ -1054,7 +1074,13 @@ function goalToast(msg) {
   setTimeout(renderGoal, 2500);
 }
 
-g("goal-payday").addEventListener("change", () => { goalKey = g("goal-payday").value; renderGoal(); });
+// OT goal dropdown: the Records dropdown follows to the same payday.
+g("goal-payday").addEventListener("change", () => {
+  goalKey = g("goal-payday").value;
+  els.cutoffFilter.value = goalKey;
+  renderRecords(goalKey);
+  renderGoal();
+});
 g("goal-save-btn").addEventListener("click", () => {
   const val = parseFloat(g("goal-input").value);
   if (!(val > 0)) { goalToast("Enter a goal greater than 0."); return; }
@@ -1169,6 +1195,7 @@ function saveMultiple(payload) {
   if (!onCalendar) { // show the first saved date's cut-off in Records
     els.cutoffFilter.value = firstKey;
     renderRecords(firstKey);
+    syncGoalTo(firstKey);
     document.querySelector('.tab[data-tab="records"]').click();
   }
 }
