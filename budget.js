@@ -673,3 +673,138 @@ g("bg-funds").addEventListener("click", (e) => {
 
 /* Init */
 resetBgForm();
+/* budget-bulk.js - bulk edit / bulk delete for Reminders.
+   Add it after cloud.js; it waits until budget.js is loaded (after sign-in). */
+(function start() {
+  if (typeof renderBgNote !== "function") { setTimeout(start, 300); return; }
+  let on = false, allPaydays = false, forKey = null;
+  let draft = new Map();   // reminder id -> { sel, name, amount, date } (unsaved)
+
+  const style = document.createElement("style");
+  style.textContent = `
+    .bk-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;font-size:12px}
+    .bk-bar label{display:flex;align-items:center;gap:4px;cursor:pointer}
+    .bk-bar button:disabled{opacity:.4;cursor:default}
+    .bk-bar input[type=number]{width:90px}
+    .bk-row{display:grid;grid-template-columns:auto minmax(0,1fr) 100px;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+    .bk-bar input[type=number],.bk-row input{min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius);padding:5px 8px;font:inherit;font-size:13px}
+    .bk-row [data-bk=sel]{grid-row:span 2}
+    .bk-row [data-bk=date]{grid-column:2 / 4}
+    .bk-bar input[type=checkbox],.bk-row input[type=checkbox]{accent-color:var(--accent);margin:0}`;
+  document.head.appendChild(style);
+
+  const list = g("bg-note-list");
+  const bar = document.createElement("div");
+  bar.className = "bk-bar";
+  list.before(bar);
+
+  const shown = () => allPaydays
+    ? [...bgNotes].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
+    : bgNotesIn(bgPeriod());
+  const selected = () => shown().filter(n => draft.get(n.id)?.sel);
+
+  function draw() {
+    const period = bgPeriod();
+    if (forKey !== period.key) { forKey = period.key; on = false; allPaydays = false; draft.clear(); }
+    if (!on) {
+      bar.innerHTML = bgNotes.length ? `<button type="button" class="link-btn" data-act="start">Bulk edit / delete</button>` : "";
+      return;
+    }
+    const rows = shown();
+    rows.forEach(n => { if (!draft.has(n.id)) draft.set(n.id, { sel: false, name: n.name, amount: n.amount, date: n.date }); });
+    const count = selected().length;
+    const win = bgReminderWindow(period);
+    const range = allPaydays ? "" : ` min="${win.start}" max="${win.end}"`;
+
+    bar.innerHTML = `
+      <label><input type="checkbox" data-act="all-paydays"${allPaydays ? " checked" : ""}> Show all paydays</label>
+      <label><input type="checkbox" data-act="select-all"${rows.length && count === rows.length ? " checked" : ""}> Select all</label>
+      <button type="button" class="link-btn delete" data-act="delete"${count ? "" : " disabled"}>Delete selected (${count})</button>
+      <input type="number" min="0.01" step="0.01" data-bulk-amt placeholder="Amount" aria-label="New amount for selected">
+      <button type="button" class="link-btn" data-act="set-amt"${count ? "" : " disabled"}>Set for selected</button>
+      <button type="button" class="sn-btn" data-act="save">Save changes</button>
+      <button type="button" class="link-btn" data-act="cancel">Cancel</button>`;
+
+    list.innerHTML = rows.map(n => {
+      const d = draft.get(n.id);
+      return `<div class="bk-row" data-id="${n.id}">
+        <input type="checkbox" data-bk="sel"${d.sel ? " checked" : ""} aria-label="Select ${bgEsc(d.name)}">
+        <input type="text" data-bk="name" value="${bgEsc(d.name)}" aria-label="Name">
+        <input type="number" min="0.01" step="0.01" data-bk="amount" value="${bgEsc(d.amount)}" aria-label="Amount">
+        <input type="date" data-bk="date" value="${d.date}"${range} aria-label="Date">
+      </div>`;
+    }).join("") || `<p class="sn-empty">No reminders here.</p>`;
+  }
+
+  function stop() { on = false; allPaydays = false; draft.clear(); renderBgNote(); }
+
+  function save() {
+    const win = bgReminderWindow(bgPeriod());
+    const rows = shown();
+    const bad = rows.find(n => {
+      const d = draft.get(n.id);
+      return !String(d.name).trim() || !(round2(parseFloat(d.amount)) > 0) || !d.date ||
+        (!allPaydays && (d.date < win.start || d.date > win.end));
+    });
+    if (bad) {
+      bgToast("Check the name, amount and date.");
+      list.querySelector(`[data-id="${bad.id}"] [data-bk=name]`).focus();
+      return;
+    }
+    rows.forEach(n => {
+      const d = draft.get(n.id);
+      Object.assign(n, { name: String(d.name).trim(), amount: round2(parseFloat(d.amount)), date: d.date });
+    });
+    bgSave(BG_NOTE_KEY, bgNotes);
+    bgToast("Reminders saved.");
+    stop();
+  }
+
+  list.addEventListener("input", (e) => {
+    const field = e.target.dataset.bk;
+    if (!field || field === "sel") return;
+    draft.get(Number(e.target.closest("[data-id]").dataset.id))[field] = e.target.value;
+  });
+  list.addEventListener("change", (e) => {
+    if (e.target.dataset.bk !== "sel") return;
+    draft.get(Number(e.target.closest("[data-id]").dataset.id)).sel = e.target.checked;
+    draw();
+  });
+  bar.addEventListener("change", (e) => {
+    const act = e.target.dataset.act;
+    if (act === "all-paydays") {
+      allPaydays = e.target.checked;
+      draft.forEach(d => { d.sel = false; });   // never delete something that is hidden
+      renderBgNote();
+    } else if (act === "select-all") {
+      shown().forEach(n => { draft.get(n.id).sel = e.target.checked; });
+      draw();
+    }
+  });
+  bar.addEventListener("click", (e) => {
+    const act = e.target.closest("button")?.dataset.act;
+    if (act === "start") { on = true; draw(); }
+    else if (act === "cancel") stop();
+    else if (act === "save") save();
+    else if (act === "set-amt") {
+      const v = round2(parseFloat(bar.querySelector("[data-bulk-amt]").value));
+      if (!(v > 0)) { bgToast("Enter an amount above zero."); return; }
+      selected().forEach(n => { draft.get(n.id).amount = v; });
+      draw();
+      bgToast("Amount filled in. Press Save changes.");
+    } else if (act === "delete") {
+      const ids = new Set(selected().map(n => n.id));
+      if (!ids.size || !confirm(`Delete ${ids.size} reminder${ids.size === 1 ? "" : "s"}?`)) return;
+      bgNotes = bgNotes.filter(n => !ids.has(n.id));
+      ids.forEach(id => draft.delete(id));
+      bgSave(BG_NOTE_KEY, bgNotes);
+      renderBgNote();
+      bgToast(`Deleted ${ids.size}.`);
+    }
+  });
+
+  // Redraw the bulk view every time the reminders re-render.
+  const original = renderBgNote;
+  renderBgNote = function () { original(); draw(); };
+  renderBgNote();   // show the button right away
+})();
