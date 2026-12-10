@@ -673,7 +673,7 @@ g("bg-funds").addEventListener("click", (e) => {
 
 /* Init */
 resetBgForm();
-/* budget-bulk.js - bulk edit / bulk delete for Reminders, in a pop-up. */
+/* budget-bulk.js - add, bulk edit and bulk delete Reminders in a pop-up. */
 (function start() {
   if (typeof renderBgNote !== "function") { setTimeout(start, 300); return; }
   let allPaydays = false, dirty = false;
@@ -682,19 +682,22 @@ resetBgForm();
   const style = document.createElement("style");
   style.textContent = `
     .bk{width:min(600px,calc(100vw - 24px));max-height:calc(100vh - 32px);padding:0;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-    .bk[open]{display:flex;flex-direction:column}
+    .bk[open]{display:flex;flex-direction:column;overflow:auto}
+    .bk>*{flex:none}
+    .bk-add{padding:4px 18px 12px;border-bottom:1px solid var(--line)}
     .bk::backdrop{background:rgba(0,0,0,.45)}
     .bk header,.bk footer,.bk-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 18px}
     .bk header{justify-content:space-between;border-bottom:1px solid var(--line)}
     .bk h3{font-size:16px}
     .bk label{display:flex;align-items:center;gap:6px;cursor:pointer}
-    .bk-list{flex:1;min-height:80px;overflow:auto;padding:0 18px;border-block:1px solid var(--line)}
+    .bk-list{min-height:80px;max-height:35vh;overflow:auto;padding:0 18px;border-block:1px solid var(--line)}
     .bk-row{display:grid;grid-template-columns:auto minmax(0,1fr) 100px 140px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
     .bk input:not([type=checkbox]){min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius);padding:6px 8px;font:inherit;font-size:13px}
     .bk input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;margin:0}
     .bk [data-amt]{width:110px}
     .bk button:disabled{opacity:.4;cursor:default}
     .bk-msg{flex:1;font-size:12px;color:var(--neg)}
+    .bk-ok{font-size:12px;color:var(--accent)}
     @media (max-width:520px){.bk-row{grid-template-columns:auto 1fr 1fr}.bk-row [data-f=sel]{grid-row:span 2}.bk-row [data-f=name]{grid-column:2 / 4}}`;
   document.head.appendChild(style);
 
@@ -702,14 +705,15 @@ resetBgForm();
   open.type = "button";
   open.className = "link-btn";
   open.style.marginTop = "8px";
-  open.textContent = "Bulk edit / delete";
+  open.textContent = "Add / edit reminders";
   g("bg-note-list").before(open);
 
   const box = document.createElement("dialog");
   box.className = "bk";
-  box.setAttribute("aria-label", "Bulk edit reminders");
+  box.setAttribute("aria-label", "Reminders");
   box.innerHTML = `
-    <header><h3>Edit reminders</h3><label><input type="checkbox" data-all-paydays> Show all paydays</label></header>
+    <header><h3>Reminders</h3><label><input type="checkbox" data-all-paydays> Show all paydays</label></header>
+    <div class="bk-add"></div>
     <div class="bk-tools">
       <label><input type="checkbox" data-all> Select all</label>
       <input type="number" min="0.01" step="0.01" data-amt placeholder="Amount" aria-label="New amount for selected">
@@ -717,13 +721,26 @@ resetBgForm();
       <button type="button" class="link-btn delete" data-act="del"></button>
     </div>
     <div class="bk-list"></div>
-    <footer><span class="bk-msg" role="alert"></span>
+    <footer><span class="bk-msg" role="alert"></span><span class="bk-ok" role="status"></span>
       <button type="button" class="btn ghost" data-act="close">Close</button>
       <button type="button" class="btn" data-act="save">Save changes</button></footer>`;
   document.body.appendChild(box);
 
   const q = s => box.querySelector(s);
-  const say = text => { q(".bk-msg").textContent = text; };
+
+  // Move the existing add form into the pop-up; budget.js still handles it
+  const form = g("bg-note-form");
+  q(".bk-add").append(g("bg-note-for"), form, g("bg-note-more"));
+  let before = 0;
+  box.addEventListener("submit", () => { before = bgNotes.length; }, true);
+  form.addEventListener("submit", () => {   // runs after budget.js has added it
+    const added = bgNotes.length - before;
+    say(added ? "" : "Enter a name, an amount and a date for this payday.");
+    if (!added) return;
+    q(".bk-ok").textContent = added === 1 ? "Reminder added." : `Added to ${added} paydays.`;
+    draw();
+  });
+  const say = text => { q(".bk-msg").textContent = text; q(".bk-ok").textContent = ""; };
   const shown = () => allPaydays
     ? [...bgNotes].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
     : bgNotesIn(bgPeriod());
@@ -781,6 +798,8 @@ resetBgForm();
     draft = new Map(); allPaydays = false; dirty = false;
     q("[data-all-paydays]").checked = false;
     q("[data-amt]").value = "";
+    bgNoteExtra = new Set();
+    renderBgNote();
     say(""); draw(); box.showModal();
   });
   box.addEventListener("cancel", e => { e.preventDefault(); close(); });   // Esc key
