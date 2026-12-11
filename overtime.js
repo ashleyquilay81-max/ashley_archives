@@ -98,6 +98,87 @@ const STANDARD_TIME_IN = "07:00";
 const BREAK_HOURS = 1.0;
 const REGULAR_HOURS_PER_DAY = 8.0;
 
+/* ---- Compressed workweek: alternating Saturday off ----
+   settings.cws = { start: first day of the new schedule, off: any one Saturday off } */
+// Pay on a Saturday off, as multiples of the hourly rate: [first 8 hours, beyond 8]
+const CWS_RATES = {
+  regular: [1.3, 1.69],
+  special: [1.5, 1.95],
+  legal:   [1.6, 3.38],   // plus 1 day's pay for the holiday itself
+};
+function cwsOn(iso) { const c = settings.cws; return !!(c && c.start && c.off && iso >= c.start); }
+function isOffSat(iso) {
+  if (!cwsOn(iso)) return false;
+  const days = Math.round((Date.parse(iso) - Date.parse(settings.cws.off)) / 86400000);
+  return days % 14 === 0;
+}
+function schedHours(iso) {
+  if (!iso || !cwsOn(iso)) return REGULAR_HOURS_PER_DAY;
+  if (isOffSat(iso)) return 0;
+  const day = new Date(iso + "T00:00:00").getDay();
+  return day >= 1 && day <= 4 ? 9 : REGULAR_HOURS_PER_DAY;
+}
+function schedOut(iso) { return schedHours(iso) === 9 ? "17:00" : "16:00"; }
+function otPayFor(l, rates) {
+  if (!isOffSat(l.log_date)) return l.approved_ot_hours * otRateFor(l, rates);
+  const m = CWS_RATES[!isHoliday(l) ? "regular" : holidayMult(l) === 2 ? "legal" : "special"];
+  const first = Math.min(l.approved_ot_hours, 8);
+  return rates.hourly * (first * m[0] + (l.approved_ot_hours - first) * m[1]);
+}
+// Legal holiday on a Saturday off (worked, or logged as "Paid day off"): +1 day's pay
+function offSatHolidayPay(l, rates) {
+  const legal = l.day_type === "paid_off" || (isHoliday(l) && holidayMult(l) === 2);
+  return isOffSat(l.log_date) && legal ? rates.daily : 0;
+}
+// Recompute saved logs after the schedule changes (OT hours you overrode are kept)
+function cwsRecalc() {
+  logs.forEach(l => {
+    if (!l.time_out) return;
+    const h = computeHours(l.time_in, l.time_out, l.log_date);
+    if (l.approved_ot_hours === l.auto_ot_hours) l.approved_ot_hours = h.autoOtHours;
+    l.regular_hours = h.regularHours;
+    l.auto_ot_hours = h.autoOtHours;
+  });
+  saveLogs(logs);
+}
+// New dates get that day's normal time out
+function cwsTimeDefault() {
+  const iso = [...selectedDates][0] || els.logDate.value;
+  if (!iso || els.logId.value || !["16:00", "17:00"].includes(els.timeOut.value)) return;
+  els.timeOut.value = schedOut(iso);
+  refreshLivePreview();
+}
+(function cwsSettingsUI() {
+  const pane = document.getElementById("tab-settings");
+  if (!pane) return;
+  const c = settings.cws || {};
+  const box = document.createElement("div");
+  box.className = "settings-grid";
+  box.style.marginBottom = "18px";
+  box.innerHTML = `
+    <div class="field"><label for="cws-start">Compressed workweek starts</label><input type="date" id="cws-start" value="${c.start || "2027-01-01"}"></div>
+    <div class="field"><label for="cws-off">One of your Saturdays off</label><input type="date" id="cws-off" value="${c.off || ""}"></div>
+    <div class="full"><button type="button" class="btn" id="cws-save">Save schedule</button> <span class="toast" id="cws-msg"></span></div>`;
+  pane.prepend(box);
+  const sub = () => {
+    if (settings.cws) document.getElementById("app-subtitle").textContent = "Compressed workweek: Mon\u2013Thu 7\u20135, Fri 7\u20134, every other Sat 7\u20134. DOLE 313-day basis.";
+  };
+  sub();
+  box.querySelector("#cws-save").addEventListener("click", () => {
+    const start = box.querySelector("#cws-start").value, off = box.querySelector("#cws-off").value;
+    const msg = box.querySelector("#cws-msg");
+    if ((start || off) && !(start && off)) { msg.textContent = "Fill in both dates."; return; }
+    if (off && new Date(off + "T00:00:00").getDay() !== 6) { msg.textContent = "The day off must be a Saturday."; return; }
+    if (!confirm("Save this schedule? OT hours of saved logs from the start date will be recomputed.")) return;
+    if (start) settings.cws = { start, off }; else delete settings.cws;
+    saveSettings();
+    cwsRecalc();
+    sub();
+    refreshAll();
+    msg.textContent = "Schedule saved.";
+  });
+})();
+
 /* ---- Government deduction constants (2026 rates) ---- */
 // Pag-IBIG: fixed ₱200/month, deducted in full on the 20th payday only.
 const PAGIBIG_FIXED = 200.00;
@@ -185,15 +266,15 @@ function saveAttendance() {
 /* =========================================================================
    CALCULATIONS  (hours, cut-off periods, payday progress)
    ========================================================================= */
-function computeHours(timeIn, timeOut) {
+function computeHours(timeIn, timeOut, dateISO) {
   const [inH, inM] = timeIn.split(":").map(Number);
   const [outH, outM] = timeOut.split(":").map(Number);
   let spanHours = (outH + outM / 60) - (inH + inM / 60);
   if (spanHours < 0) spanHours += 24;
 
   const workedHours = Math.max(0, round2(spanHours - BREAK_HOURS));
-  const regularHours = round2(Math.min(workedHours, REGULAR_HOURS_PER_DAY));
-  const autoOtHours = round2(Math.max(0, workedHours - REGULAR_HOURS_PER_DAY));
+  const regularHours = round2(Math.min(workedHours, schedHours(dateISO)));
+  const autoOtHours = round2(Math.max(0, workedHours - schedHours(dateISO)));
 
   return { workedHours, regularHours, autoOtHours };
 }
@@ -295,7 +376,7 @@ function buildLogRecord(payload, existingId = null) {
   }
   const hours = off
     ? { workedHours: 0, regularHours: 0, autoOtHours: 0 }
-    : computeHours(payload.timeIn || STANDARD_TIME_IN, payload.timeOut);
+    : computeHours(payload.timeIn || STANDARD_TIME_IN, payload.timeOut, payload.logDate);
   const approvedOt = off ? 0
     : (payload.approvedOt !== "" && payload.approvedOt != null)
       ? round2(parseFloat(payload.approvedOt))
@@ -355,7 +436,7 @@ function otRateFor(l, rates) { return !isHoliday(l) ? rates.ot : (holidayMult(l)
 function summarizePeriod(period, otOverride = null) {
   const periodLogs = getAllLogs(period.key);
   const rates = ratesFor(period.end);
-  const absentDates = periodLogs.filter(l => l.day_type === "absent").map(l => l.log_date); // only days you chose
+  const absentDates = periodLogs.filter(l => l.day_type === "absent" && !isOffSat(l.log_date)).map(l => l.log_date); // only days you chose
 
   const totalWorkedHours = round2(periodLogs.reduce((s, l) => s + l.worked_hours, 0));
   const totalRegularHours = round2(periodLogs.reduce((s, l) => s + l.regular_hours, 0));
@@ -364,10 +445,11 @@ function summarizePeriod(period, otOverride = null) {
   for (const l of periodLogs) {
     const type = l.day_type || "regular";
     loggedOtHours += l.approved_ot_hours;
-    otPay += l.approved_ot_hours * otRateFor(l, rates);
+    otPay += otPayFor(l, rates);
+    premiumPay += offSatHolidayPay(l, rates);
     // Holiday work: basic pay already covers a Mon-Sat day, so only the extra
     // (100% or 30%) is added; Sunday is not in basic pay, so the full rate is added.
-    if (isHoliday(l)) premiumPay += l.regular_hours * rates.hourly * (isSunday(l.log_date) ? holidayMult(l) : holidayMult(l) - 1);
+    if (isHoliday(l) && !isOffSat(l.log_date)) premiumPay += l.regular_hours * rates.hourly * (isSunday(l.log_date) ? holidayMult(l) : holidayMult(l) - 1);
   }
   loggedOtHours = round2(loggedOtHours);
   let totalOtHours = loggedOtHours;
@@ -380,7 +462,7 @@ function summarizePeriod(period, otOverride = null) {
   shortHours = round2(shortHours);
 
   const regularPay = rates.semi;
-  const noWorkDeduction = round2(absentDates.length * rates.daily + shortHours * rates.hourly);
+  const noWorkDeduction = round2(absentDates.reduce((sum, d) => sum + rates.daily * schedHours(d) / 8, 0) + shortHours * rates.hourly)  /* policy III.6: scheduled hours */;
   const grossPay = round2(regularPay - noWorkDeduction + otPay + premiumPay);
 
   // Government deductions: based on gross pay only. Allowances are not included.
@@ -517,7 +599,7 @@ function refreshLivePreview() {
   const timeIn = els.timeIn.value || STANDARD_TIME_IN;
   const timeOut = els.timeOut.value;
   if (!timeOut) return;
-  const hours = computeHours(timeIn, timeOut);
+  const hours = computeHours(timeIn, timeOut, [...selectedDates][0] || els.logDate.value);
   els.calcWorked.textContent = `${hours.workedHours.toFixed(1)} hrs`;
   els.calcRegular.textContent = `${hours.regularHours.toFixed(1)} hrs`;
   els.calcOt.textContent = `${hours.autoOtHours.toFixed(1)} hrs`;
@@ -591,7 +673,7 @@ function renderRecords(cutoffKey) {
     const tag = isHoliday(l) ? `<span class="day-tag">Holiday ${Math.round(holidayMult(l) * 100)}%</span>`
       : type === "paid_off" ? '<span class="day-tag">Paid day off</span>'
       : type === "absent" ? '<span class="day-tag">No work, no pay</span>' : "";
-    const otPay = peso(l.approved_ot_hours * otRateFor(l, rates));
+    const otPay = peso(otPayFor(l, rates));
     const planned = l.log_date > toISODate(new Date()) ? '<span class="day-tag">Planned</span>' : "";
     return `
       <tr${type === "absent" ? ' class="absent"' : ""}>
@@ -977,7 +1059,7 @@ function workdaysLeft(period) {
   const from = periodStart > today ? periodStart : today;
   let n = 0;
   for (const c = new Date(from); c <= end; c.setDate(c.getDate() + 1)) {
-    if (c.getDay() === 0) continue;                         // Sunday off
+    if (c.getDay() === 0 || isOffSat(toISODate(c))) continue; // rest days
     if (loggedToday && toISODate(c) === todayISO) continue; // already logged
     n++;
   }
@@ -1204,6 +1286,7 @@ function renderCalendar() {
     else if (dl.some(l => l.day_type === "paid_off")) badge = '<span class="cal-b mute">Paid off</span>';
     else if (dl.some(l => isHoliday(l))) badge = `<span class="cal-b">Holiday${ot ? " +" + ot + "h" : ""}</span>`;
     else if (dl.length) badge = ot > 0 ? `<span class="cal-b">OT ${ot}h</span>` : '<span class="cal-b mute">Logged</span>';
+    if (!badge && isOffSat(iso)) badge = '<span class="cal-b mute">Sat off</span>';
     const cls = ["cal-cell"];
     if (date.getDay() === 0) cls.push("sun");
     if (iso === todayISO) cls.push("today");
@@ -1257,7 +1340,10 @@ function saveMultiple(payload) {
   const dates = [...selectedDates].sort();
   const clash = dates.filter(d => logs.some(l => l.log_date === d)).length;
   if (clash && !confirm(`${clash} of the selected dates already ${clash === 1 ? "has a log" : "have logs"}. Replace ${clash === 1 ? "it" : "them"}?`)) return;
-  const records = dates.map(d => buildLogRecord(Object.assign({}, payload, { logDate: d })));
+  // Mixed days (e.g. Mon-Fri) left on the normal time out: give each day its own
+  const outs = new Set(dates.map(schedOut));
+  const perDay = outs.size > 1 && outs.has(payload.timeOut);
+  const records = dates.map(d => buildLogRecord(Object.assign({}, payload, { logDate: d }, perDay ? { timeOut: schedOut(d) } : {})));
   logs = logs.filter(l => !selectedDates.has(l.log_date));
   records.forEach(r => logs.push(r));
   saveLogs(logs);
@@ -1285,7 +1371,7 @@ function pickDate(iso, shift, seedFromForm) {
   if (shift && lastClicked) {
     const [a, z] = lastClicked < iso ? [lastClicked, iso] : [iso, lastClicked];
     for (const d = new Date(a + "T00:00:00"); toISODate(d) <= z; d.setDate(d.getDate() + 1)) {
-      if (d.getDay() !== 0) selectedDates.add(toISODate(d));
+      if (d.getDay() !== 0 && !isOffSat(toISODate(d))) selectedDates.add(toISODate(d));
     }
     selectedDates.add(iso);
   } else if (selectedDates.has(iso)) {
@@ -1311,7 +1397,7 @@ g("cal-sums").addEventListener("click", (e) => {
   if (els.logId.value) resetForm();
   const [start, end] = b.dataset.pick.split("_");
   for (const d = new Date(start + "T00:00:00"); toISODate(d) <= end; d.setDate(d.getDate() + 1)) {
-    if (d.getDay() !== 0) selectedDates.add(toISODate(d));
+    if (d.getDay() !== 0 && !isOffSat(toISODate(d))) selectedDates.add(toISODate(d));
   }
   lastClicked = null;
   syncSelectionUI();
@@ -1352,6 +1438,7 @@ function updateDateTrigger() {
   else if (n === 1) text = fmt([...selectedDates][0]);
   else if (els.logDate.value) text = fmt(els.logDate.value);
   g("date-trigger-text").textContent = text;
+  cwsTimeDefault();
 }
 
 function datePickerOpen() { return !g("datepop").classList.contains("hidden"); }
