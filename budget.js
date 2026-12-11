@@ -676,7 +676,7 @@ resetBgForm();
 /* budget-bulk.js - add, bulk edit and bulk delete Reminders in a pop-up. */
 (function start() {
   if (typeof renderBgNote !== "function") { setTimeout(start, 300); return; }
-  let allPaydays = false, dirty = false;
+  let allPaydays = false, dirty = false, page = "";   // page = payday shown (YYYY-MM-DD)
   let draft = new Map();   // reminder id -> { sel, name, amount, date }
 
   const style = document.createElement("style");
@@ -684,6 +684,7 @@ resetBgForm();
     .bk{width:min(600px,calc(100vw - 24px));max-height:calc(100vh - 32px);padding:0;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
     .bk[open]{display:flex;flex-direction:column;overflow:auto}
     .bk>*{flex:none}
+    .bk-pager{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 18px 0;text-align:center}
     .bk-add{padding:4px 18px 12px;border-bottom:1px solid var(--line)}
     .bk::backdrop{background:rgba(0,0,0,.45)}
     .bk header,.bk footer,.bk-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 18px}
@@ -714,6 +715,11 @@ resetBgForm();
   box.innerHTML = `
     <header><h3>Reminders</h3><label><input type="checkbox" data-all-paydays> Show all paydays</label></header>
     <div class="bk-add"></div>
+    <div class="bk-pager hidden">
+      <button type="button" class="btn ghost" data-act="prev" aria-label="Previous payday">&lsaquo;</button>
+      <strong></strong>
+      <button type="button" class="btn ghost" data-act="next" aria-label="Next payday">&rsaquo;</button>
+    </div>
     <div class="bk-tools">
       <label><input type="checkbox" data-all> Select all</label>
       <input type="number" min="0.01" step="0.01" data-amt placeholder="Amount" aria-label="New amount for selected">
@@ -741,9 +747,27 @@ resetBgForm();
     draw();
   });
   const say = text => { q(".bk-msg").textContent = text; q(".bk-ok").textContent = ""; };
+  // Which payday a date belongs to: 5th-19th, or 20th to the 4th of next month
+  const paydayOf = iso => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return toISODate(d >= 20 ? new Date(y, m - 1, 20) : d >= 5 ? new Date(y, m - 1, 5) : new Date(y, m - 2, 20));
+  };
+  const pages = () => [...new Set(bgNotes.map(n => paydayOf(n.date)))].sort();
   const shown = () => allPaydays
-    ? [...bgNotes].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
+    ? bgNotes.filter(n => paydayOf(n.date) === page).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
     : bgNotesIn(bgPeriod());
+  function pager() {
+    const list = pages();
+    q(".bk-pager").classList.toggle("hidden", !allPaydays || !list.length);
+    if (!allPaydays || !list.length) return;
+    if (!list.includes(page)) page = list.find(k => k > page) || list[list.length - 1];
+    const i = list.indexOf(page);
+    const rows = shown();
+    const date = new Date(page + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    q(".bk-pager strong").textContent = `Payday ${date} \u00b7 ${peso(round2(rows.reduce((t, n) => t + n.amount, 0)))} (${i + 1} of ${list.length})`;
+    q("[data-act=prev]").disabled = i === 0;
+    q("[data-act=next]").disabled = i === list.length - 1;
+  }
   const selected = () => shown().filter(n => draft.get(n.id).sel);
 
   function counts() {
@@ -753,6 +777,7 @@ resetBgForm();
     q("[data-act=del]").disabled = q("[data-act=amt]").disabled = !n;
   }
   function draw() {
+    pager();
     const rows = shown();
     rows.forEach(n => { if (!draft.has(n.id)) draft.set(n.id, { sel: false, name: n.name, amount: n.amount, date: n.date }); });
     q(".bk-list").innerHTML = rows.map(n => {
@@ -772,14 +797,20 @@ resetBgForm();
   }
   function save() {
     const win = bgReminderWindow(bgPeriod());
-    const rows = shown();
-    const bad = rows.find(n => {
+    const current = new Set(bgNotesIn(bgPeriod()).map(n => n.id));
+    const bad = bgNotes.find(n => {
       const d = draft.get(n.id);
-      return !String(d.name).trim() || !(round2(parseFloat(d.amount)) > 0) || !d.date ||
-        (!allPaydays && (d.date < win.start || d.date > win.end));
+      return d && (!String(d.name).trim() || !(round2(parseFloat(d.amount)) > 0) || !d.date ||
+        (!allPaydays && current.has(n.id) && (d.date < win.start || d.date > win.end)));
     });
     if (bad) {
-      say(allPaydays ? "Check the name, amount and date." : `Check the name and amount. Dates: ${bgWindowLabel(win)}.`);
+      const message = allPaydays ? "Check the name, amount and date." : `Check the name and amount. Dates: ${bgWindowLabel(win)}.`;
+      if (!shown().includes(bad)) {   // the problem is on another page: go there
+        allPaydays = q("[data-all-paydays]").checked = true;
+        page = paydayOf(bad.date);
+        draw();
+      }
+      say(message);
       q(`[data-id="${bad.id}"] [data-f=name]`).focus();
       return;
     }
@@ -813,6 +844,7 @@ resetBgForm();
     const t = e.target;
     if (t.hasAttribute("data-all-paydays")) {
       allPaydays = t.checked;
+      page = bgPaydayISO(bgPeriod());   // start at the payday you are viewing
       draft.forEach(d => { d.sel = false; });   // never delete something that is hidden
       draw();
     } else if (t.hasAttribute("data-all")) {
@@ -827,7 +859,12 @@ resetBgForm();
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) return;
     say("");
-    if (act === "close") close();
+    if (act === "prev" || act === "next") {
+      const list = pages();
+      page = list[list.indexOf(page) + (act === "next" ? 1 : -1)] || page;
+      draft.forEach(d => { d.sel = false; });   // selection stays on one page
+      draw();
+    } else if (act === "close") close();
     else if (act === "save") save();
     else if (act === "amt") {
       const v = round2(parseFloat(q("[data-amt]").value));
