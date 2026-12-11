@@ -696,6 +696,7 @@ resetBgForm();
     .bk input:not([type=checkbox]){min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius);padding:6px 8px;font:inherit;font-size:13px}
     .bk input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;margin:0}
     .bk [data-amt]{width:110px}
+    .bk select{width:auto;font-size:13px;padding:6px 8px}
     .bk button:disabled{opacity:.4;cursor:default}
     .bk-msg{flex:1;font-size:12px;color:var(--neg)}
     .bk-ok{font-size:12px;color:var(--accent)}
@@ -721,6 +722,11 @@ resetBgForm();
       <button type="button" class="btn ghost" data-act="next" aria-label="Next payday">&rsaquo;</button>
     </div>
     <div class="bk-tools">
+      <label>Apply to <select data-scope>
+        <option value="one">this payday only</option>
+        <option value="later">same name, this payday onward</option>
+        <option value="all">same name, all paydays</option>
+      </select></label>
       <label><input type="checkbox" data-all> Select all</label>
       <input type="number" min="0.01" step="0.01" data-amt placeholder="Amount" aria-label="New amount for selected">
       <button type="button" class="link-btn" data-act="amt">Set for selected</button>
@@ -770,10 +776,30 @@ resetBgForm();
   }
   const selected = () => shown().filter(n => draft.get(n.id).sel);
 
+  const nameKey = name => String(name).trim().toLowerCase();
+  const draftOf = n => {
+    if (!draft.has(n.id)) draft.set(n.id, { sel: false, name: n.name, amount: n.amount, date: n.date });
+    return draft.get(n.id);
+  };
+  // The picked reminders, plus those with the same name on other paydays (depends on "Apply to")
+  function targets(picked) {
+    const scope = q("[data-scope]").value;
+    if (scope === "one" || !picked.length) return picked;
+    const names = new Set(picked.map(n => nameKey(n.name)));
+    const from = allPaydays ? page : bgPaydayISO(bgPeriod());
+    const same = bgNotes.filter(n => names.has(nameKey(n.name)) && (scope === "all" || paydayOf(n.date) >= from));
+    return [...new Set([...picked, ...same])];
+  }
+  function setAmount(list, value) {
+    list.forEach(n => { draftOf(n).amount = value; });
+    dirty = true;
+    draw();
+    q(".bk-ok").textContent = `Amount set on ${list.length} reminder${list.length === 1 ? "" : "s"}. Press Save changes.`;
+  }
   function counts() {
     const rows = shown().length, n = selected().length;
     q("[data-all]").checked = rows > 0 && n === rows;
-    q("[data-act=del]").textContent = `Delete selected (${n})`;
+    q("[data-act=del]").textContent = `Delete selected (${targets(selected()).length})`;
     q("[data-act=del]").disabled = q("[data-act=amt]").disabled = !n;
   }
   function draw() {
@@ -829,6 +855,7 @@ resetBgForm();
     draft = new Map(); allPaydays = false; dirty = false;
     q("[data-all-paydays]").checked = false;
     q("[data-amt]").value = "";
+    q("[data-scope]").value = "one";
     bgNoteExtra = new Set();
     renderBgNote();
     say(""); draw(); box.showModal();
@@ -850,6 +877,14 @@ resetBgForm();
     } else if (t.hasAttribute("data-all")) {
       shown().forEach(n => { draft.get(n.id).sel = t.checked; });
       draw();
+    } else if (t.hasAttribute("data-scope")) {
+      say("");
+      counts();
+    } else if (t.dataset.f === "amount" && q("[data-scope]").value !== "one") {
+      // typing an amount in a row also updates the same name on other paydays
+      const note = bgNotes.find(n => n.id === Number(t.closest("[data-id]").dataset.id));
+      const v = round2(parseFloat(t.value));
+      if (note && v > 0) setTimeout(() => { if (box.open) setAmount(targets([note]), v); });
     } else if (t.dataset.f === "sel") {
       draft.get(Number(t.closest("[data-id]").dataset.id)).sel = t.checked;
       counts();
@@ -869,11 +904,13 @@ resetBgForm();
     else if (act === "amt") {
       const v = round2(parseFloat(q("[data-amt]").value));
       if (!(v > 0)) { say("Enter an amount above zero."); return; }
-      selected().forEach(n => { draft.get(n.id).amount = v; });
-      dirty = true; draw();
+      setAmount(targets(selected()), v);
     } else if (act === "del") {
-      const ids = new Set(selected().map(n => n.id));
-      if (!ids.size || !confirm(`Delete ${ids.size} reminder${ids.size === 1 ? "" : "s"}?`)) return;
+      const list = targets(selected());
+      const ids = new Set(list.map(n => n.id));
+      const names = [...new Set(list.map(n => n.name.trim()))].join(", ");
+      const days = new Set(list.map(n => paydayOf(n.date))).size;
+      if (!ids.size || !confirm(`Delete ${ids.size} reminder${ids.size === 1 ? "" : "s"} (${names}) from ${days} payday${days === 1 ? "" : "s"}?`)) return;
       bgNotes = bgNotes.filter(n => !ids.has(n.id));
       ids.forEach(id => draft.delete(id));
       bgNoteSave();
