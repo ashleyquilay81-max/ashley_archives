@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  const APP_SCRIPTS = ["overtime.js", "budget.js", "workout.js", "app.js"];
+  const APP_SCRIPTS = ["overtime.js", "budget.js", "ytd.js", "workout.js", "app.js"];
   const LOCAL_ONLY = new Set(["ot_tracker_theme", "ot_tracker_view", "ot_tracker_cloud_uid"]); // per-device, not synced
   const PREFIX = "ot_tracker_";
   const UID_KEY = "ot_tracker_cloud_uid";
