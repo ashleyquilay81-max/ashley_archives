@@ -132,14 +132,21 @@ function renderBgGoal(info, period) {
     bgGoalFill = false;
   }
   g("bg-goal-remove").classList.toggle("hidden", !bgGoal);
+  g("bg-goal-track").classList.toggle("hidden", !info);
+  g("bg-goal-pct").classList.toggle("hidden", !info);
   const status = g("bg-goal-status"), warn = g("bg-goal-warn");
   warn.textContent = "";
-  if (!info) { status.textContent = "Set a target to see how much to save each payday."; return; }
-  let text = `Saved ${peso(info.saved)} of ${peso(bgGoal.amount)}. `;
-  if (info.left === 0) text += "Target reached!";
-  else if (period.key in info.plan) text += `Save ${peso(info.plan[period.key])} on payday ${period.paydayLabel}.`;
-  else text += "The selected payday has passed or is outside your target dates.";
-  status.textContent = text;
+  if (!info) { status.textContent = "Set a savings target to see how much to save."; return; }
+  const pct = Math.min(100, Math.max(0, Math.floor(info.saved / bgGoal.amount * 100)));
+  g("bg-goal-bar").style.width = pct + "%";
+  g("bg-goal-track").setAttribute("aria-valuenow", pct);
+  g("bg-goal-pct").textContent = `${pct}% \u00b7 ${peso(info.saved)} of ${peso(bgGoal.amount)} target`;
+  const added = bgSum(bgExpenses.filter(e => e.cutoff_key === period.key && e.category === "savings"));
+  const toSave = round2(Math.max(0, (info.plan[period.key] || 0) - added));
+  if (info.left === 0) status.textContent = "Target reached!";
+  else if (!(period.key in info.plan)) status.textContent = "No amount to save: this payday has passed or is outside your target dates.";
+  else if (toSave === 0 && added > 0) status.textContent = `Done for payday ${period.paydayLabel}.`;
+  else status.textContent = `Save ${peso(toSave)}${added > 0 ? " more" : ""} on payday ${period.paydayLabel}.`;
   if (info.left > 0 && !info.count) warn.textContent = `The end date has passed. You're ${peso(info.left)} short.`;
   else if (info.short > 0) warn.textContent = `Based on your expenses, you'll be ${peso(info.short)} short by the end date. Move the end date or lower the target.`;
 }
