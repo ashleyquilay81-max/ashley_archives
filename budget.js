@@ -66,6 +66,103 @@ function bgDefaultDate(period) {
   const t = toISODate(new Date());
   return t < period.start ? period.start : t > period.end ? period.end : t;
 }
+/* ---- Savings target: how much to save on each payday ---- */
+const BG_GOAL_KEY = "ot_tracker_budget_goal_v1";   // { amount, start, end } (start/end are cut-off keys)
+let bgGoal = bgLoad(BG_GOAL_KEY, null);
+let bgGoalFill = true;                             // refill the inputs on the next render
+const bgPeriodOfKey = key => getCutoffPeriod(new Date(key.split("_")[0] + "T00:00:00"));
+const bgSum = list => round2(list.reduce((s, x) => s + x.amount, 0));
+
+// Money that can go to savings on one payday, before any savings.
+function bgAvailable(p) {
+  const income = typeof bgIncome[p.key] === "number" ? bgIncome[p.key] : summarizePeriod(p).totals.net_pay;
+  const extra = bgSum(bgFunding.filter(f => f.cutoff_key === p.key && f.source !== "savings"));
+  const items = bgExpenses.filter(e => e.cutoff_key === p.key);
+  const names = items.map(e => e.name.trim().toLowerCase());
+  // A reminder already logged as an expense (same name) is counted only once.
+  const pending = bgNotesIn(p).filter(n => {
+    const i = names.indexOf(n.name.trim().toLowerCase());
+    if (i >= 0) names.splice(i, 1);
+    return i < 0;
+  });
+  return round2(income + extra - bgSum(items.filter(e => e.category !== "savings")) - bgSum(pending));
+}
+
+function bgGoalPlan() {
+  if (!bgGoal) return null;
+  const periods = [];
+  for (let p = bgPeriodOfKey(bgGoal.start); p.start <= bgPeriodOfKey(bgGoal.end).start; p = nextPeriod(p)) periods.push(p);
+  const savedIn = p => round2(
+    bgSum(bgExpenses.filter(e => e.cutoff_key === p.key && e.category === "savings")) -
+    bgSum(bgFunding.filter(f => f.cutoff_key === p.key && f.source === "savings")));   // money taken back out
+  const saved = round2(periods.reduce((s, p) => s + savedIn(p), 0));
+  const today = toISODate(new Date());
+  const open = periods.filter(p => bgReminderWindow(p).end >= today);
+  const rows = open.map(p => {
+    const done = Math.max(0, savedIn(p));
+    return { key: p.key, done, cap: Math.max(done, bgAvailable(p)) };
+  });
+  const need = round2(Math.max(0, bgGoal.amount - (saved - rows.reduce((s, r) => s + r.done, 0))));
+  // Find one even amount per payday; paydays that can't afford it give less and the others give more.
+  const at = level => rows.map(r => Math.min(r.cap, Math.max(r.done, level)));
+  let lo = 0, hi = need;
+  for (let i = 0; i < 50; i++) {
+    const mid = (lo + hi) / 2;
+    if (at(mid).reduce((s, v) => s + v, 0) < need) lo = mid; else hi = mid;
+  }
+  const plan = {};
+  at(hi).forEach((v, i) => { plan[rows[i].key] = Math.ceil(v * 100 - 0.001) / 100 || 0; });   // "|| 0" avoids -0.00
+  const short = round2(Math.max(0, need - rows.reduce((s, r) => s + r.cap, 0)));
+  return { plan, saved, short, left: round2(Math.max(0, bgGoal.amount - saved)), count: open.length };
+}
+
+function renderBgGoal(info, period) {
+  const list = listRecentCutoffs().slice().reverse();   // oldest first
+  if (bgGoalFill) {
+    const today = toISODate(new Date());
+    const now = list.findIndex(p => bgReminderWindow(p).end >= today);
+    const start = bgGoal ? bgGoal.start : list[now].key;
+    const end = bgGoal ? bgGoal.end : list[Math.min(now + 11, list.length - 1)].key;
+    [["bg-goal-start", start], ["bg-goal-end", end]].forEach(([id, value]) => {
+      const opts = list.some(p => p.key === value) ? list : [bgPeriodOfKey(value), ...list];
+      g(id).innerHTML = opts.map(p => `<option value="${p.key}">Payday ${p.paydayLabel}</option>`).join("");
+      g(id).value = value;
+    });
+    g("bg-goal-amt").value = bgGoal ? bgGoal.amount : "";
+    bgGoalFill = false;
+  }
+  g("bg-goal-remove").classList.toggle("hidden", !bgGoal);
+  const status = g("bg-goal-status"), warn = g("bg-goal-warn");
+  warn.textContent = "";
+  if (!info) { status.textContent = "Set a target to see how much to save each payday."; return; }
+  let text = `Saved ${peso(info.saved)} of ${peso(bgGoal.amount)}. `;
+  if (info.left === 0) text += "Target reached!";
+  else if (period.key in info.plan) text += `Save ${peso(info.plan[period.key])} on payday ${period.paydayLabel}.`;
+  else text += "The selected payday has passed or is outside your target dates.";
+  status.textContent = text;
+  if (info.left > 0 && !info.count) warn.textContent = `The end date has passed. You're ${peso(info.left)} short.`;
+  else if (info.short > 0) warn.textContent = `Based on your expenses, you'll be ${peso(info.short)} short by the end date. Move the end date or lower the target.`;
+}
+
+g("bg-goal-save").addEventListener("click", () => {
+  const amount = round2(parseFloat(g("bg-goal-amt").value));
+  const start = g("bg-goal-start").value, end = g("bg-goal-end").value;
+  if (!(amount > 0)) { bgToast("Enter a target amount above zero."); return; }
+  if (end < start) { bgToast("The end payday must not be before the start."); return; }
+  bgGoal = { amount, start, end };
+  bgSave(BG_GOAL_KEY, bgGoal);
+  bgGoalFill = true;
+  renderBudget();
+  bgToast("Savings target saved.");
+});
+g("bg-goal-remove").addEventListener("click", () => {
+  if (!confirm("Remove this savings target? Your logged savings stay.")) return;
+  bgGoal = null;
+  bgSave(BG_GOAL_KEY, bgGoal);
+  bgGoalFill = true;
+  renderBudget();
+});
+
 // Everything the screen needs for one cut-off.
 function bgNumbers(period) {
   const trackerPay = summarizePeriod(period).totals.net_pay;
@@ -81,15 +178,18 @@ function bgNumbers(period) {
   const left = round2(income + fundTotal - spent);   // money available minus money spent
   const transfers = bgTransfers.filter(t => t.cutoff_key === period.key);
   const base = {}, budgets = {}, catLeft = {};
+  const goalInfo = bgGoalPlan();
+  const planned = goalInfo && goalInfo.left > 0 ? goalInfo.plan[period.key] : undefined;
   BG_CATS.forEach(c => {
     base[c.id] = round2(Math.max(income, 0) * (Number(bgSplit[c.id]) || 0) / 100);
+    if (c.id === "savings" && planned !== undefined) base[c.id] = planned;   // the target replaces the %
     let b = base[c.id];
     transfers.forEach(t => { if (t.to === c.id) b += t.amount; if (t.from === c.id) b -= t.amount; });
     funds.forEach(f => { if (f.category === c.id) b += f.amount; });
     budgets[c.id] = round2(b);
     catLeft[c.id] = round2(budgets[c.id] - used[c.id]);
   });
-  return { trackerPay, hasOverride, income, items, used, funds, fundTotal, spent, left, transfers, base, budgets, catLeft };
+  return { trackerPay, hasOverride, income, items, used, funds, fundTotal, spent, left, transfers, base, budgets, catLeft, goalInfo, planned };
 }
 function bgToast(msg) {
   const el = g("bg-toast");
@@ -114,7 +214,8 @@ function renderBudget() {
 
   const period = periods.find(p => p.key === bgKey);
   const upcoming = period.start > todayISO;
-  const { trackerPay, hasOverride, income, items, used, funds, fundTotal, spent, left, transfers, base, budgets, catLeft } = bgNumbers(period);
+  const { trackerPay, hasOverride, income, items, used, funds, fundTotal, spent, left, transfers, base, budgets, catLeft, goalInfo, planned } = bgNumbers(period);
+  renderBgGoal(goalInfo, period);
 
   // --- Take-home panel
   g("bg-sub").textContent = `Payday ${period.paydayLabel}` + (upcoming ? " \u00b7 upcoming" : "");
@@ -156,7 +257,7 @@ function renderBudget() {
     return `<div class="bg-cat" style="--c:var(--${c.id})">
       <div class="bg-cat-head">
         <div><div class="bg-cat-name"><span class="bg-dot"></span>${c.label}</div><div class="bg-cat-hint">${c.hint}</div></div>
-        <label class="bg-pct"><input type="number" min="0" max="100" step="1" value="${pct}" data-pct="${c.id}" aria-label="${c.label} target percent">% target</label>
+        <label class="bg-pct"><input type="number" min="0" max="100" step="1" value="${pct}" data-pct="${c.id}" aria-label="${c.label} target percent"${isSav && planned !== undefined ? " disabled" : ""}>% ${isSav && planned !== undefined ? "(using target)" : "target"}</label>
       </div>
       <div class="bg-nums">
         <div><p class="k">Budget</p><p class="v">${peso(budget)}</p></div>
@@ -319,7 +420,7 @@ function renderBgNote() {
   g("bg-note-copy").classList.toggle("hidden", !(mine.length === 0 && bgNotesIn(src).length));
   g("bg-note-copy").textContent = `Copy from ${src.paydayLabel}`;
 }
-function bgNoteSave() { bgSave(BG_NOTE_KEY, bgNotes); renderBgNote(); }
+function bgNoteSave() { bgSave(BG_NOTE_KEY, bgNotes); renderBudget(); }
 function bgSetNoteOpen(open) {
   g("bg-note").classList.toggle("collapsed", !open);
   g("bg-note-tab").setAttribute("aria-expanded", String(open));
