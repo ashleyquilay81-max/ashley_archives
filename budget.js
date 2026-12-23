@@ -117,7 +117,8 @@ function bgGoalPlan() {
 }
 
 function renderBgGoal(info, period) {
-  const list = listRecentCutoffs().slice().reverse();   // oldest first
+  const today0 = toISODate(new Date());
+  const list = listRecentCutoffs().filter(p => bgReminderWindow(p).end >= today0).reverse();   // no past paydays, soonest first
   if (bgGoalFill) {
     const today = toISODate(new Date());
     const now = list.findIndex(p => bgReminderWindow(p).end >= today);
@@ -144,6 +145,7 @@ function renderBgGoal(info, period) {
   const added = bgSum(bgExpenses.filter(e => e.cutoff_key === period.key && e.category === "savings"));
   const toSave = round2(Math.max(0, (info.plan[period.key] || 0) - added));
   if (info.left === 0) status.textContent = "Target reached!";
+  else if (period.key < bgGoal.start) status.textContent = `Saving starts on payday ${bgPeriodOfKey(bgGoal.start).paydayLabel}.`;
   else if (!(period.key in info.plan)) status.textContent = "No amount to save: this payday has passed or is outside your target dates.";
   else if (toSave === 0 && added > 0) status.textContent = `Done for payday ${period.paydayLabel}.`;
   else status.textContent = `Save ${peso(toSave)}${added > 0 ? " more" : ""} on payday ${period.paydayLabel}.`;
