@@ -390,6 +390,7 @@
   .bg-split-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: auto; padding-top: 12px; font-size: 12px; color: var(--muted); }
   .bg-split-foot .warn { color: var(--neg); }
   .bg-goal { display: grid; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+  #bg-goal-status { font-size: 14px; font-weight: 600; margin-top: 6px; }
   #bg-goal-warn { color: var(--neg); font-weight: 600; }
 
   form#bg-form { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 12px; }
@@ -878,7 +879,10 @@
       <div class="bg-kpis">
         <div><p class="k">Spent</p><p class="v" id="bg-spent">₱0.00</p></div>
         <div><p class="k" id="bg-left-label">Left to spend</p><p class="v" id="bg-left">₱0.00</p></div>
-        <div class="bg-total-sav"><p class="k">Total savings</p><p class="v" id="bg-total-savings">₱0.00</p><p class="s">Everything you've added as Savings, across all cut-offs</p></div>
+        <div class="bg-total-sav"><p class="k">Total savings</p><p class="v" id="bg-total-savings">₱0.00</p><div class="bg-track hidden" id="bg-goal-track" role="progressbar" aria-label="Savings target progress" aria-valuemin="0" aria-valuemax="100" style="--c:var(--savings)"><div id="bg-goal-bar" style="width:0%"></div></div>
+          <p class="s hidden" id="bg-goal-pct"></p>
+          <p id="bg-goal-status"></p>
+          <p id="bg-goal-warn"></p></div>
       </div>
       <div class="bg-track" id="bg-track"><div id="bg-bar" style="width:0%"></div></div>
       <p class="progress-label" id="bg-bar-label">--</p>
@@ -901,8 +905,6 @@
         <div class="field"><label for="bg-goal-end">End</label><select id="bg-goal-end"></select></div>
         <button type="button" class="btn" id="bg-goal-save">Save target</button>
         <button type="button" class="link-btn delete hidden" id="bg-goal-remove">Remove target</button>
-        <p id="bg-goal-status"></p>
-        <p id="bg-goal-warn"></p>
       </div>
     </section>
 
