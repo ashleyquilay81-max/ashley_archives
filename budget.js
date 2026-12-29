@@ -1028,3 +1028,89 @@ resetBgForm();
     }
   });
 })();
+
+/* ---- Weekly savings challenge: ₱210 x 52 weeks + ₱30 on Dec 31 = ₱10,950 (₱30 x 365) ---- */
+(function () {
+  const KEY = "ot_tracker_budget_weekly_v1";   // synced by cloud.js like the other ot_tracker_* keys
+  const WEEKS = Array.from({ length: 53 }, (_, i) => ({
+    id: i + 1,
+    date: toISODate(new Date(2027, 0, 1 + i * 7)),   // week 1 = Jan 1, 2027; #53 = Dec 31
+    amount: i < 52 ? 210 : 30,
+  }));
+  const GOAL = 10950;
+  let done = new Set(bgLoad(KEY, []));
+  let asked = false;                                  // pop up only once each time the app is opened
+
+  const nice = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const due = () => WEEKS.filter(w => w.date <= toISODate(new Date()) && !done.has(w.id));
+
+  const style = document.createElement("style");
+  style.textContent = `
+    .wk52-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;max-height:220px;overflow:auto;margin-top:10px}
+    .wk52-list label{display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px;cursor:pointer}
+    .wk52-list label.due{border-color:var(--neg)}
+    .wk52-list label.off{opacity:.45;cursor:default}
+    .wk52-list input{accent-color:var(--accent);margin:0}`;
+  document.head.appendChild(style);
+
+  const panel = document.createElement("section");
+  panel.className = "panel";
+  panel.innerHTML = `
+    <div class="panel-head"><h2>2027 weekly savings</h2><p class="panel-sub">₱210 every week</p></div>
+    <div class="bg-track" role="progressbar" aria-label="Weekly savings progress" aria-valuemin="0" aria-valuemax="100" style="--c:var(--savings)"><div></div></div>
+    <p data-total></p>
+    <p data-status role="status"></p>
+    <div class="wk52-list"></div>`;
+  g("bg-income").closest("section").after(panel);
+  const q = s => panel.querySelector(s);
+
+  function draw() {
+    const today = toISODate(new Date());
+    const saved = WEEKS.filter(w => done.has(w.id)).reduce((s, w) => s + w.amount, 0);
+    const pct = Math.floor(saved / GOAL * 100);
+    q(".bg-track div").style.width = pct + "%";
+    q(".bg-track").setAttribute("aria-valuenow", pct);
+    q("[data-total]").textContent = `${peso(saved)} of ${peso(GOAL)} (${pct}%)`;
+    const late = due(), next = WEEKS.find(w => w.date > today);
+    q("[data-status]").textContent =
+      saved === GOAL ? "Goal reached!"
+      : late.length ? `To save now: ${peso(late.reduce((s, w) => s + w.amount, 0))}`
+      : next ? `Next: ${peso(next.amount)} on ${nice(next.date)}, ${next.date.slice(0, 4)}` : "";
+    q(".wk52-list").innerHTML = WEEKS.map(w => {
+      const off = w.date > today && !done.has(w.id);
+      const cls = off ? "off" : !done.has(w.id) ? "due" : "";
+      return `<label class="${cls}"><input type="checkbox" value="${w.id}"${done.has(w.id) ? " checked" : ""}${off ? " disabled" : ""}> ${nice(w.date)} · ₱${w.amount}</label>`;
+    }).join("");
+  }
+  function mark(id, on) {
+    if (on) done.add(id); else done.delete(id);
+    bgSave(KEY, [...done]);
+    draw();
+  }
+  q(".wk52-list").addEventListener("change", e => mark(Number(e.target.value), e.target.checked));
+
+  // bgWeeklyAlert(true) in the browser console previews the pop-up before 2027
+  window.bgWeeklyAlert = function (preview) {
+    const late = due(), week = late[0] || (preview && WEEKS[0]);
+    if (!week || !window.Swal) return;
+    Swal.fire({
+      icon: "info",
+      title: `Save ${peso(week.amount)} this week`,
+      text: `Week of ${nice(week.date)}.` + (late.length > 1 ? ` You have ${late.length} unchecked weeks.` : ""),
+      showCancelButton: true,
+      confirmButtonText: "Yes, I saved it",
+      cancelButtonText: "Remind me later",
+      confirmButtonColor: "#0f5c4d",
+      background: "var(--surface)",
+      color: "var(--ink)",
+    }).then(r => { if (r.isConfirmed && late.length) mark(week.id, true); });
+  };
+
+  // Fires when the Budget screen is actually visible (not on login or other modules)
+  new IntersectionObserver(entries => {
+    if (!entries.some(e => e.isIntersecting)) return;
+    draw();
+    if (!asked && due().length && window.Swal) { asked = true; bgWeeklyAlert(); }
+  }).observe(panel);
+  draw();
+})();
