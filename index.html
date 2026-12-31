@@ -913,7 +913,7 @@
       <div class="panel-head"><h2 id="bg-form-title">Add expense</h2></div>
       <form id="bg-form">
         <input type="hidden" id="bg-id" value="">
-        <div class="field span3"><label for="bg-name">What for? <span class="hint">(optional)</span></label><input type="text" id="bg-name" placeholder="e.g. Rent, groceries" maxlength="60"></div>
+        <div class="field span3"><label for="bg-pick">What for? <span class="hint">(optional)</span></label><select id="bg-pick"></select><input type="text" id="bg-name" class="hidden" style="margin-top:6px" aria-label="Expense name" placeholder="e.g. Rent, groceries" maxlength="60"></div>
         <div class="field span3"><label for="bg-amount">Amount</label><div class="money-input"><span>₱</span><input type="number" id="bg-amount" min="0" step="0.01" placeholder="0.00" required></div></div>
         <div class="field span6">
           <label>Category</label>
