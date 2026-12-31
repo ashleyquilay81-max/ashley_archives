@@ -1135,6 +1135,24 @@ resetBgForm();
   panel.addEventListener("toggle", e => { const d = e.target; if (d.open) open.add(d.dataset.m); else open.delete(d.dataset.m); }, true);
   q(".wk-next").addEventListener("click", () => { const n = nextWeek(); if (n) mark(n.id, true); });
 
+  // Same Budget layout on every computer: two columns, only the page scrolls
+  const view = g("view-budget"), col = () => Object.assign(document.createElement("div"), { className: "bg-col" });
+  const [take, cats, add, expenses] = [...view.querySelectorAll(":scope > section")].filter(x => x !== panel);
+  const left = col(), right = col();
+  left.append(take, cats, expenses);
+  right.append(add, panel);
+  view.append(left, right);
+  [take, add, panel, cats, expenses].forEach((el, i) => el.style.order = i + 1);   // order when stacked on small screens
+  style.textContent += `
+    .bg-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+    @media (max-width:959px){.bg-col{display:contents}}
+    @media (min-width:960px){
+      html:has(#view-budget:not(.hidden)),html:has(#view-budget:not(.hidden)) body{height:auto;overflow:auto}
+      html:has(#view-budget:not(.hidden)) .container{height:auto}
+      #view-budget.grid{flex:none;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:none;align-items:start}
+      #view-budget .panel{overflow:visible;flex:none}
+    }`;
+
   // bgWeeklyAlert(true) in the browser console previews the pop-up before 2027
   window.bgWeeklyAlert = function (preview) {
     const late = due(), week = late[0] || (preview && WEEKS[0]);
