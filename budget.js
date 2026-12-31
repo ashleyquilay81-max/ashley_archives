@@ -1105,8 +1105,8 @@ resetBgForm();
       : late.length ? `To save now: ${peso(late.reduce((s, w) => s + w.amount, 0))}`
       : next ? `Next: ${peso(next.amount)} on ${nice(next.date)}, ${next.date.slice(0, 4)}` : "";
     q(".wk52-list").innerHTML = WEEKS.map(w => {
-      const off = w.date > today && !done.has(w.id);
-      const cls = off ? "off" : !done.has(w.id) ? "due" : "";
+      const off = false;
+      const cls = w.date <= today && !done.has(w.id) ? "due" : "";
       return `<label class="${cls}"><input type="checkbox" value="${w.id}"${done.has(w.id) ? " checked" : ""}${off ? " disabled" : ""}> ${nice(w.date)} · ₱${w.amount}</label>`;
     }).join("");
   }
