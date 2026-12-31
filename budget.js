@@ -425,10 +425,34 @@ function renderBgNote() {
   g("bg-note-list").innerHTML = html || `<p class="sn-empty">Nothing to remind you of for this payday yet.</p>`;
   g("bg-note-total").textContent = mine.length ? `Total: ${peso(total)}` : "";
   renderBgNoteExtra(period);
+  bgFillPick(period);
   const src = bgPrevSamePayday(period);
   g("bg-note-copy").classList.toggle("hidden", !(mine.length === 0 && bgNotesIn(src).length));
   g("bg-note-copy").textContent = `Copy from ${src.paydayLabel}`;
 }
+// "What for?" dropdown: the reminders of the selected cut-off's payday
+function bgFillPick(period) {
+  const pick = g("bg-pick"), keep = pick.value;
+  const logged = bgExpenses.filter(e => e.cutoff_key === period.key).map(e => e.name.trim().toLowerCase());
+  const notes = bgNotesIn(period);
+  const options = notes.map(n => {
+    const i = logged.indexOf(n.name.trim().toLowerCase());
+    if (i >= 0) logged.splice(i, 1);
+    return `<option value="${n.id}">${i >= 0 ? "\u2713 " : ""}${bgEsc(n.name)} \u2014 ${peso(n.amount)}${i >= 0 ? " (added)" : ""}</option>`;
+  }).join("");
+  pick.innerHTML = `<option value="">${notes.length ? "Choose a reminder\u2026" : "No reminders for this payday"}</option>${options}<option value="other">Other (type it)</option>`;
+  pick.value = [...pick.options].some(o => o.value === keep) ? keep : "";
+  g("bg-name").classList.toggle("hidden", pick.value !== "other");
+}
+g("bg-pick").addEventListener("change", () => {
+  const v = g("bg-pick").value;
+  const note = bgNotesIn(bgPeriod()).find(n => String(n.id) === v);
+  g("bg-name").classList.toggle("hidden", v !== "other");
+  g("bg-name").value = note ? note.name : "";
+  g("bg-amount").value = note ? note.amount : "";
+  g("bg-date").value = note ? note.date : bgDefaultDate(bgPeriod());
+  if (v === "other") g("bg-name").focus();
+});
 function bgNoteSave() { bgSave(BG_NOTE_KEY, bgNotes); renderBudget(); }
 function bgSetNoteOpen(open) {
   g("bg-note").classList.toggle("collapsed", !open);
@@ -496,6 +520,8 @@ bgSetNoteOpen((() => { try { return localStorage.getItem(BG_NOTE_OPEN_KEY) !== "
 
 function resetBgForm() {
   g("bg-id").value = "";
+  g("bg-pick").value = "";
+  g("bg-name").classList.add("hidden");
   g("bg-name").value = "";
   g("bg-amount").value = "";
   g("bg-date").value = bgDefaultDate(bgPeriod());
@@ -574,7 +600,7 @@ g("bg-form").addEventListener("submit", (e) => {
   resetBgForm();
   bgToast(id ? "Expense updated." : "Expense added.");
   renderBudget();
-  g("bg-name").focus();
+  g("bg-pick").focus();
   bgCheckShortage();
 });
 g("bg-cancel").addEventListener("click", resetBgForm);
@@ -593,6 +619,8 @@ g("bg-list").addEventListener("click", (e) => {
     const x = bgExpenses.find(v => v.id === Number(ed.dataset.bgEdit));
     if (!x) return;
     g("bg-id").value = x.id;
+    g("bg-pick").value = "other";
+    g("bg-name").classList.remove("hidden");
     g("bg-name").value = x.name;
     g("bg-amount").value = x.amount;
     g("bg-date").value = x.date;
@@ -1029,15 +1057,15 @@ resetBgForm();
   });
 })();
 
-/* ---- Weekly savings challenge: ₱210 x 52 weeks + ₱30 on Dec 31 = ₱10,950 (₱30 x 365) ---- */
+/* ---- Weekly savings challenge: ₱140 x 52 weeks + ₱20 on Dec 31 = ₱7,300 (₱20 x 365) ---- */
 (function () {
   const KEY = "ot_tracker_budget_weekly_v1";   // synced by cloud.js like the other ot_tracker_* keys
   const WEEKS = Array.from({ length: 53 }, (_, i) => ({
     id: i + 1,
     date: toISODate(new Date(2027, 0, 1 + i * 7)),   // week 1 = Jan 1, 2027; #53 = Dec 31
-    amount: i < 52 ? 210 : 30,
+    amount: i < 52 ? 140 : 20,
   }));
-  const GOAL = 10950;
+  const GOAL = 7300;
   let done = new Set(bgLoad(KEY, []));
   let asked = false;                                  // pop up only once each time the app is opened
 
@@ -1056,7 +1084,7 @@ resetBgForm();
   const panel = document.createElement("section");
   panel.className = "panel";
   panel.innerHTML = `
-    <div class="panel-head"><h2>2027 weekly savings</h2><p class="panel-sub">₱210 every week</p></div>
+    <div class="panel-head"><h2>2027 weekly savings</h2><p class="panel-sub">₱140 every week</p></div>
     <div class="bg-track" role="progressbar" aria-label="Weekly savings progress" aria-valuemin="0" aria-valuemax="100" style="--c:var(--savings)"><div></div></div>
     <p data-total></p>
     <p data-status role="status"></p>
@@ -1077,7 +1105,7 @@ resetBgForm();
       : late.length ? `To save now: ${peso(late.reduce((s, w) => s + w.amount, 0))}`
       : next ? `Next: ${peso(next.amount)} on ${nice(next.date)}, ${next.date.slice(0, 4)}` : "";
     q(".wk52-list").innerHTML = WEEKS.map(w => {
-      const off = false;
+      const off = w.date > today && !done.has(w.id);
       const cls = off ? "off" : !done.has(w.id) ? "due" : "";
       return `<label class="${cls}"><input type="checkbox" value="${w.id}"${done.has(w.id) ? " checked" : ""}${off ? " disabled" : ""}> ${nice(w.date)} · ₱${w.amount}</label>`;
     }).join("");
