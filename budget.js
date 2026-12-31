@@ -1074,23 +1074,36 @@ resetBgForm();
 
   const style = document.createElement("style");
   style.textContent = `
-    .wk52-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;max-height:220px;overflow:auto;margin-top:10px}
-    .wk52-list label{display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:12px;cursor:pointer}
-    .wk52-list label.due{border-color:var(--neg)}
-    .wk52-list label.off{opacity:.45;cursor:default}
-    .wk52-list input{accent-color:var(--accent);margin:0}`;
+    .wk-sum{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+    .wk-sum strong{font-size:28px}
+    .wk-sum span,.wk-info{color:var(--muted);font-size:13px}
+    .wk-panel .bg-track{height:14px;border-radius:99px;overflow:hidden}
+    .wk-next{width:100%;min-height:48px;margin:12px 0 4px;font-size:15px}
+    .wk-panel details{border-top:1px solid var(--line)}
+    .wk-panel summary{display:flex;justify-content:space-between;padding:12px 2px;cursor:pointer;font-weight:600}
+    .wk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;padding-bottom:12px}
+    .wk-grid label{display:flex;gap:10px;align-items:center;min-height:48px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:12px;cursor:pointer;font-size:13px}
+    .wk-grid label.due{border-color:var(--neg)}
+    .wk-grid label.saved{background:var(--accent-soft);border-color:var(--accent)}
+    .wk-grid input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
+    #bg-pick,#bg-name,#bg-amount,#bg-date{min-height:44px;width:100%}
+    #bg-submit{min-height:44px}`;
   document.head.appendChild(style);
 
   const panel = document.createElement("section");
-  panel.className = "panel";
+  panel.className = "panel wk-panel";
   panel.innerHTML = `
     <div class="panel-head"><h2>2027 weekly savings</h2><p class="panel-sub">₱140 every week</p></div>
+    <div class="wk-sum"><strong data-saved></strong><span data-left></span></div>
     <div class="bg-track" role="progressbar" aria-label="Weekly savings progress" aria-valuemin="0" aria-valuemax="100" style="--c:var(--savings)"><div></div></div>
-    <p data-total></p>
-    <p data-status role="status"></p>
-    <div class="wk52-list"></div>`;
+    <button type="button" class="btn wk-next"></button>
+    <p class="wk-info" role="status"></p>
+    <div data-months></div>`;
   g("bg-income").closest("section").after(panel);
   const q = s => panel.querySelector(s);
+  const month = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-US", { month: "long" });
+  const open = new Set([toISODate(new Date()) < "2027-01-01" ? "January" : month(toISODate(new Date()))]);
+  const nextWeek = () => WEEKS.find(w => !done.has(w.id));
 
   function draw() {
     const today = toISODate(new Date());
@@ -1098,16 +1111,19 @@ resetBgForm();
     const pct = Math.floor(saved / GOAL * 100);
     q(".bg-track div").style.width = pct + "%";
     q(".bg-track").setAttribute("aria-valuenow", pct);
-    q("[data-total]").textContent = `${peso(saved)} of ${peso(GOAL)} (${pct}%)`;
-    const late = due(), next = WEEKS.find(w => w.date > today);
-    q("[data-status]").textContent =
-      saved === GOAL ? "Goal reached!"
-      : late.length ? `To save now: ${peso(late.reduce((s, w) => s + w.amount, 0))}`
-      : next ? `Next: ${peso(next.amount)} on ${nice(next.date)}, ${next.date.slice(0, 4)}` : "";
-    q(".wk52-list").innerHTML = WEEKS.map(w => {
-      const off = false;
-      const cls = w.date <= today && !done.has(w.id) ? "due" : "";
-      return `<label class="${cls}"><input type="checkbox" value="${w.id}"${done.has(w.id) ? " checked" : ""}${off ? " disabled" : ""}> ${nice(w.date)} · ₱${w.amount}</label>`;
+    q("[data-saved]").textContent = peso(saved);
+    q("[data-left]").textContent = `${pct}% of ${peso(GOAL)} · ${peso(GOAL - saved)} to go`;
+    const n = nextWeek(), late = due().length;
+    q(".wk-next").textContent = n ? `✓ I saved ${peso(n.amount)} for ${nice(n.date)}` : "Goal reached!";
+    q(".wk-next").disabled = !n;
+    q(".wk-info").textContent = `${done.size} of ${WEEKS.length} weeks saved` + (late ? ` · ${late} waiting (red border)` : "") + ". Tap a ticked week to undo.";
+    q("[data-months]").innerHTML = [...new Set(WEEKS.map(w => month(w.date)))].map(m => {
+      const list = WEEKS.filter(w => month(w.date) === m);
+      return `<details data-m="${m}"${open.has(m) ? " open" : ""}><summary><span>${m}</span><span>${list.filter(w => done.has(w.id)).length}/${list.length}</span></summary><div class="wk-grid">` +
+        list.map(w => {
+          const cls = done.has(w.id) ? "saved" : w.date <= today ? "due" : "";
+          return `<label class="${cls}"><input type="checkbox" value="${w.id}"${done.has(w.id) ? " checked" : ""}><span>${nice(w.date)}<br><b>₱${w.amount}</b></span></label>`;
+        }).join("") + `</div></details>`;
     }).join("");
   }
   function mark(id, on) {
@@ -1115,7 +1131,9 @@ resetBgForm();
     bgSave(KEY, [...done]);
     draw();
   }
-  q(".wk52-list").addEventListener("change", e => mark(Number(e.target.value), e.target.checked));
+  panel.addEventListener("change", e => mark(Number(e.target.value), e.target.checked));
+  panel.addEventListener("toggle", e => { const d = e.target; if (d.open) open.add(d.dataset.m); else open.delete(d.dataset.m); }, true);
+  q(".wk-next").addEventListener("click", () => { const n = nextWeek(); if (n) mark(n.id, true); });
 
   // bgWeeklyAlert(true) in the browser console previews the pop-up before 2027
   window.bgWeeklyAlert = function (preview) {
